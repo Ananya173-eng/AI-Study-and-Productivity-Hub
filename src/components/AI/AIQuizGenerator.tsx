@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Quiz, QuizQuestion, StudyMaterial, Note } from '@/types';
 import { AIEngine } from '@/lib/ai-engine';
 import {
@@ -23,7 +23,7 @@ interface AIQuizGeneratorProps {
   materials: StudyMaterial[];
   notes: Note[];
   quizzes: Quiz[];
-  onSaveQuiz: (quiz: Quiz) => void;
+  onSaveQuiz: (quiz: Quiz, materialId?: string | null) => void;
   onNotify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message: string) => void;
 }
 
@@ -45,6 +45,20 @@ export const AIQuizGenerator: React.FC<AIQuizGeneratorProps> = ({
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [selectedAnswers, setSelectedAnswers] = useState<{ [qIndex: number]: number }>({});
   const [isSubmitted, setIsSubmitted] = useState(false);
+
+  useEffect(() => {
+    if (sourceType === 'material' && materials.length > 0 && !materials.some((m) => m.id === selectedId)) {
+      setSelectedId(materials[0].id);
+    } else if (sourceType === 'note' && notes.length > 0 && !notes.some((n) => n.id === selectedId)) {
+      setSelectedId(notes[0].id);
+    }
+  }, [materials, notes, sourceType, selectedId]);
+
+  useEffect(() => {
+    if (!activeQuiz && quizzes.length > 0) {
+      setActiveQuiz(quizzes[0]);
+    }
+  }, [quizzes, activeQuiz]);
 
   // Get active source text
   const selectedSource =
@@ -80,7 +94,7 @@ export const AIQuizGenerator: React.FC<AIQuizGeneratorProps> = ({
         createdAt: new Date().toISOString(),
       };
 
-      onSaveQuiz(newQuiz);
+      onSaveQuiz(newQuiz, sourceType === 'material' ? selectedSource.id : null);
       setActiveQuiz(newQuiz);
       setCurrentQuestionIndex(0);
       setSelectedAnswers({});

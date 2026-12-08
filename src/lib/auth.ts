@@ -5,8 +5,9 @@ import { NextRequest } from 'next/server';
 const JWT_SECRET = process.env.JWT_SECRET || 'ai-study-hub-super-secure-jwt-secret-key-2026';
 
 export interface TokenPayload {
-  userId: string;
-  email: string;
+  userId?: string;
+  sub?: string;
+  email?: string;
   name?: string;
   iat?: number;
   exp?: number;
@@ -37,9 +38,12 @@ export function signToken(payload: { userId: string; email: string; name?: strin
 /**
  * Verify a JWT token
  */
-export function verifyToken(token: string): TokenPayload | null {
+export function verifyToken(token: string): (TokenPayload & { userId: string }) | null {
   try {
-    return jwt.verify(token, JWT_SECRET) as TokenPayload;
+    const decoded = jwt.verify(token, JWT_SECRET) as TokenPayload;
+    const resolvedUserId = decoded.userId || decoded.sub;
+    if (!resolvedUserId) return null;
+    return { ...decoded, userId: resolvedUserId };
   } catch (err) {
     return null;
   }
@@ -48,7 +52,7 @@ export function verifyToken(token: string): TokenPayload | null {
 /**
  * Extract authenticated user session from NextRequest headers or cookies
  */
-export function getAuthenticatedUser(req: NextRequest): TokenPayload | null {
+export function getAuthenticatedUser(req: NextRequest): (TokenPayload & { userId: string }) | null {
   try {
     // 1. Check Authorization header: Bearer <token>
     const authHeader = req.headers.get('authorization');

@@ -27,8 +27,8 @@ export async function getNotes(
       ...(search
         ? {
             OR: [
-              { title: { contains: search, mode: "insensitive" } },
-              { content: { contains: search, mode: "insensitive" } },
+              { title: { contains: search } },
+              { content: { contains: search } },
             ],
           }
         : {}),

@@ -1,12 +1,13 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { StudyMaterial, Note, ChatMessage, ChatSource } from '@/types';
+import { StudyMaterial, Note, ChatMessage } from '@/types';
 import { AIEngine } from '@/lib/ai-engine';
+import { apiClient, authStorage } from '@/lib/api-client';
+import { isPlaceholderExtractionText, parsePagesFromFullText } from '@/lib/client-pdf-ocr';
+import { formatToNormalNotes } from '@/lib/normal-format';
 import {
-  Sparkles,
   Send,
-  BookOpen,
   FileSpreadsheet,
   FileText,
   User,
@@ -14,49 +15,96 @@ import {
   Copy,
   Check,
   RotateCcw,
-  ExternalLink,
   Loader2,
   Compass,
+  AlertTriangle,
 } from 'lucide-react';
 
 interface AIStudyAssistantProps {
   materials: StudyMaterial[];
   notes: Note[];
+  initialDocumentTitle?: string;
   onNotify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message: string) => void;
 }
 
 export const AIStudyAssistant: React.FC<AIStudyAssistantProps> = ({
   materials,
   notes,
+  initialDocumentTitle,
   onNotify,
 }) => {
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome_msg',
       role: 'assistant',
-      content: `Hello! I am your **AI Academic Study Assistant**. I have indexed all of your uploaded PDFs and study notes using Retrieval-Augmented Generation (RAG).\n\nAsk me anything about your coursework—such as explaining complex concepts, comparing algorithms, or quizzing you on key definitions. What would you like to explore today?`,
+      content: `Hello! I am your AI Academic Study Assistant. I have indexed all of your uploaded PDFs and study notes using Retrieval-Augmented Generation (RAG).\n\nAsk me anything about your coursework—such as explaining complex concepts, comparing algorithms, or quizzing you on key definitions. What would you like to explore today?`,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
 
   const [inputQuery, setInputQuery] = useState('');
-  const [selectedFilter, setSelectedFilter] = useState<'all' | string>('all');
+  const [selectedFilter, setSelectedFilter] = useState<'all' | string>(() => {
+    if (initialDocumentTitle) {
+      const matchedMat = materials.find((m) => m.name === initialDocumentTitle);
+      if (matchedMat) return matchedMat.id;
+      const matchedNote = notes.find((n) => n.title === initialDocumentTitle);
+      if (matchedNote) return matchedNote.id;
+    }
+    return 'all';
+  });
   const [isThinking, setIsThinking] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (initialDocumentTitle) {
+      const matchedMat = materials.find((m) => m.name === initialDocumentTitle);
+      if (matchedMat) {
+        setSelectedFilter(matchedMat.id);
+        return;
+      }
+      const matchedNote = notes.find((n) => n.title === initialDocumentTitle);
+      if (matchedNote) {
+        setSelectedFilter(matchedNote.id);
+      }
+    }
+  }, [initialDocumentTitle, materials, notes]);
+
+  useEffect(() => {
+    if (
+      selectedFilter !== 'all' &&
+      !materials.some((m) => m.id === selectedFilter) &&
+      !notes.some((n) => n.id === selectedFilter)
+    ) {
+      setSelectedFilter('all');
+    }
+  }, [selectedFilter, materials, notes]);
+
+  useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isThinking]);
 
-  // Suggested prompts for quick exploration
-  const suggestedPrompts = [
-    'Explain the CAP theorem and why physical networks force a choice between C and A.',
-    'Compare Dijkstra and Bellman-Ford in terms of negative weights and time complexity.',
-    'What is the net ATP yield of cellular respiration and where does it occur?',
-    'How does Singular Value Decomposition (SVD) relate to eigenvalues and eigenvectors?',
-  ];
+  const selectedMaterial =
+    selectedFilter !== 'all' ? materials.find((m) => m.id === selectedFilter) : undefined;
+  const isScopedPlaceholder = Boolean(
+    selectedMaterial && isPlaceholderExtractionText(selectedMaterial.fullText)
+  );
+
+  // Suggested prompts tailored to current Knowledge Scope
+  const suggestedPrompts = selectedMaterial
+    ? [
+        `Summarize the key concepts covered in ${selectedMaterial.name}.`,
+        `What are the main definitions and topics explained in ${selectedMaterial.name}?`,
+        `Explain the content on Page 1 of ${selectedMaterial.name}.`,
+        `Generate important exam questions from ${selectedMaterial.name}.`,
+      ]
+    : [
+        'Explain the CAP theorem and why physical networks force a choice between C and A.',
+        'Compare Dijkstra and Bellman-Ford in terms of negative weights and time complexity.',
+        'What is the net ATP yield of cellular respiration and where does it occur?',
+        'How does Singular Value Decomposition (SVD) relate to eigenvalues and eigenvectors?',
+      ];
 
   const handleSend = async (queryText?: string) => {
     const textToSend = queryText || inputQuery;
@@ -74,22 +122,42 @@ export const AIStudyAssistant: React.FC<AIStudyAssistantProps> = ({
     setIsThinking(true);
 
     try {
-      // Build context sources
-      let contextSources: { title: string; content: string; type: 'pdf' | 'note' }[] = [];
+      const toPdfSource = (m: StudyMaterial) => {
+        const pages =
+          Array.isArray(m.pages) && m.pages.length > 0
+            ? m.pages
+            : parsePagesFromFullText(m.fullText, m.pageCount);
+        return {
+          id: m.id,
+          title: m.name,
+          content: m.fullText,
+          pages: pages.length > 0 ? pages : undefined,
+          type: 'pdf' as const,
+        };
+      };
+
+      // Build context sources preserving exact page breakdowns
+      let contextSources: {
+        id?: string;
+        title: string;
+        content: string;
+        pages?: { num: number; text: string }[];
+        type: 'pdf' | 'note';
+      }[] = [];
 
       if (selectedFilter === 'all') {
         contextSources = [
-          ...materials.map((m) => ({ title: m.name, content: m.fullText, type: 'pdf' as const })),
-          ...notes.map((n) => ({ title: n.title, content: n.content, type: 'note' as const })),
+          ...materials.map(toPdfSource),
+          ...notes.map((n) => ({ id: n.id, title: n.title, content: n.content, type: 'note' as const })),
         ];
       } else {
         const mat = materials.find((m) => m.id === selectedFilter);
         if (mat) {
-          contextSources = [{ title: mat.name, content: mat.fullText, type: 'pdf' as const }];
+          contextSources = [toPdfSource(mat)];
         } else {
           const note = notes.find((n) => n.id === selectedFilter);
           if (note) {
-            contextSources = [{ title: note.title, content: note.content, type: 'note' as const }];
+            contextSources = [{ id: note.id, title: note.title, content: note.content, type: 'note' as const }];
           }
         }
       }
@@ -99,16 +167,47 @@ export const AIStudyAssistant: React.FC<AIStudyAssistantProps> = ({
         content: m.content,
       }));
 
-      const response = await AIEngine.queryAssistant({
-        query: textToSend,
-        history,
-        contextSources,
-      });
+      let backendAnswer: string | null = null;
+      if (
+        authStorage.getToken() &&
+        selectedMaterial &&
+        !selectedMaterial.id.startsWith('mat_')
+      ) {
+        try {
+          const backendRes = await apiClient.askStudyAssistant({
+            question: textToSend.trim(),
+            materialId: selectedMaterial.id,
+          });
+          if (backendRes?.answer && backendRes.provider !== 'placeholder') {
+            backendAnswer = backendRes.answer;
+          }
+        } catch (backendErr) {
+          console.warn('Backend study assistant notice, falling back to RAG engine:', backendErr);
+        }
+      }
+
+      const response = backendAnswer
+        ? {
+            answer: backendAnswer,
+            sources: [
+              {
+                title: selectedMaterial?.name || 'Study Material',
+                type: 'pdf' as const,
+                snippet: backendAnswer.slice(0, 180),
+              },
+            ],
+          }
+        : await AIEngine.queryAssistant({
+            query: textToSend,
+            history,
+            contextSources,
+            documentId: selectedFilter,
+          });
 
       const assistantMsg: ChatMessage = {
         id: `msg_assistant_${Date.now()}`,
         role: 'assistant',
-        content: response.answer,
+        content: formatToNormalNotes(response.answer),
         sources: response.sources,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
@@ -152,18 +251,18 @@ export const AIStudyAssistant: React.FC<AIStudyAssistantProps> = ({
         </div>
 
         {/* Source Scope Selector */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <label className="text-xs text-gray-400 font-medium">Knowledge Scope:</label>
           <select
             value={selectedFilter}
             onChange={(e) => setSelectedFilter(e.target.value)}
-            className="px-3 py-1.5 bg-slate-900/60 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-indigo-500"
+            className="px-3 py-1.5 bg-slate-900/60 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-indigo-500 max-w-xs"
           >
             <option value="all">Entire Library ({materials.length + notes.length} sources)</option>
             <optgroup label="Uploaded PDFs">
               {materials.map((m) => (
                 <option key={m.id} value={m.id}>
-                  📄 {m.name}
+                  📄 {m.name} ({m.pageCount || 1} {m.pageCount === 1 ? 'pg' : 'pgs'})
                 </option>
               ))}
             </optgroup>
@@ -185,6 +284,15 @@ export const AIStudyAssistant: React.FC<AIStudyAssistantProps> = ({
           </button>
         </div>
       </div>
+
+      {isScopedPlaceholder && selectedMaterial && (
+        <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex items-center gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+          <span>
+            <strong>&ldquo;{selectedMaterial.name}&rdquo;</strong> currently has only placeholder metadata from an earlier upload. Please go to <strong>Learning Materials</strong> and re-upload or click <strong>Re-extract PDF</strong> on this file so the AI Assistant can read its real content.
+          </span>
+        </div>
+      )}
 
       {/* Main Chat Container */}
       <div className="bg-slate-900/60 backdrop-blur-xl rounded-2xl border border-slate-800 flex flex-col h-[650px] shadow-2xl overflow-hidden">
@@ -214,8 +322,8 @@ export const AIStudyAssistant: React.FC<AIStudyAssistantProps> = ({
                       : 'bg-slate-950/70 border border-slate-800 text-gray-200 rounded-tl-none shadow-md'
                   }`}
                 >
-                  <div className="prose prose-invert max-w-none text-xs whitespace-pre-wrap font-sans">
-                    {msg.content}
+                  <div className="text-xs text-gray-200 whitespace-pre-wrap font-sans leading-relaxed">
+                    {formatToNormalNotes(msg.content)}
                   </div>
 
                   {/* Grounded RAG Citations */}
@@ -230,13 +338,20 @@ export const AIStudyAssistant: React.FC<AIStudyAssistantProps> = ({
                             key={idx}
                             className="p-2 rounded bg-black/40 border border-white/5 text-[11px] text-gray-300"
                           >
-                            <div className="font-semibold text-purple-300 flex items-center gap-1">
-                              {s.type === 'pdf' ? (
-                                <FileSpreadsheet className="w-3 h-3 text-red-400" />
-                              ) : (
-                                <FileText className="w-3 h-3 text-blue-400" />
+                            <div className="font-semibold text-purple-300 flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 truncate">
+                                {s.type === 'pdf' ? (
+                                  <FileSpreadsheet className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                                ) : (
+                                  <FileText className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                                )}
+                                <span className="truncate">{s.title}</span>
+                              </div>
+                              {s.pageNumber && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-900/60 text-purple-200 border border-purple-500/30 font-mono shrink-0">
+                                  Page {s.pageNumber}
+                                </span>
                               )}
-                              <span>{s.title}</span>
                             </div>
                             <p className="italic text-gray-400 mt-1 line-clamp-2">
                               &ldquo;{s.snippet}&rdquo;

@@ -26,6 +26,7 @@ model User {
   materials         StudyMaterial[]
   quizzes           Quiz[]
   flashcardDecks    FlashcardDeck[]
+  documentChunks    DocumentChunk[]
 }
 
 model Note {
@@ -114,3 +115,23 @@ model FlashcardDeck {
 
   @@index([userId])
 }
+
+model DocumentChunk {
+  id            String   @id @default(cuid())
+  userId        String
+  documentId    String
+  documentTitle String
+  documentType  String   // 'pdf' | 'note'
+  pageNumber    Int?
+  chunkIndex    Int
+  content       String
+  embedding     String   // Serialized float array
+  createdAt     DateTime @default(now())
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([documentId])
+  @@index([userId, documentType])
+}
+

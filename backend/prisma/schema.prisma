@@ -3,7 +3,7 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "sqlite"
   url      = env("DATABASE_URL")
 }
 
@@ -74,7 +74,7 @@ model StudyMaterial {
   fileName      String
   fileUrl       String
   mimeType      String
-  extractedText String?  @db.Text
+  extractedText String?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -105,7 +105,7 @@ model Quiz {
 model Flashcard {
   id        String   @id @default(cuid())
   front     String
-  back      String   @db.Text
+  back      String
   createdAt DateTime @default(now())
 
   userId String

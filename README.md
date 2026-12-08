@@ -86,7 +86,8 @@ A responsive, high-performance web application designed for students and self-le
 - **User Authentication**: Sign In, Register, Profile Management, and **1-Click Student Demo Account**.
 - **AI Settings**:
   - Works 100% out of the box with built-in intelligent academic generation.
-  - Option to configure personal Gemini or OpenAI API keys in the Settings modal.
+  - Powered by official Groq JavaScript SDK with automated failover across Groq models.
+  - Option to configure personal Groq API keys in the Settings modal.
   - Demo data reset button to restore initial seeds anytime.
 
 ---

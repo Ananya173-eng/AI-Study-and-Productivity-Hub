@@ -1,5 +1,6 @@
 import { QuizQuestion, Flashcard, PlannedTask, ChatSource } from '@/types';
 import { Storage } from './storage';
+import { formatToNormalNotes } from './normal-format';
 
 export interface SummarizeOptions {
   content: string;
@@ -30,14 +31,22 @@ export interface PlanGoalOptions {
 export interface ChatQueryOptions {
   query: string;
   history: { role: 'user' | 'assistant'; content: string }[];
-  contextSources: { title: string; content: string; type: 'pdf' | 'note' }[];
+  contextSources: {
+    title: string;
+    content: string;
+    type: 'pdf' | 'note';
+    pageNumber?: number;
+    pages?: { num: number; text: string }[];
+    id?: string;
+  }[];
+  documentId?: string;
 }
 
 /* =========================================================================
-   MODULAR AI ARCHITECTURE
+   MODULAR AI ARCHITECTURE (GROQ AI ENGINE)
    =========================================================================
-   1. LLMProviderService: Manages cloud LLM communication (Gemini 3.8/2.5/1.5)
-   2. RAGRetrieverModule: Intelligent chunking, TF-IDF semantic retrieval & grounding
+   1. LLMProviderService: Manages cloud LLM communication via Groq SDK
+   2. RAGRetrieverModule: Intelligent chunking, Vector semantic retrieval & grounding
    3. SummarizerModule: Multi-modal distinct conceptual synthesis
    4. QuizModule: Difficulty-calibrated, count-guaranteed MCQ generator
    5. FlashcardModule: Deck-size-accurate active recall generator
@@ -62,7 +71,11 @@ export const LLMProviderService = {
 
       if (response.ok) {
         const data = await response.json();
-        if (data.status !== 'use_fallback' && !data.error) {
+        if (
+          data.status !== 'use_fallback' &&
+          data.status !== 'no_api_key_use_fallback' &&
+          !data.error
+        ) {
           return data;
         }
       }
@@ -74,55 +87,130 @@ export const LLMProviderService = {
 };
 
 // --- 2. Text & Document Segmentation Helpers ---
-function splitIntoSections(content: string): { title: string; text: string }[] {
-  const clean = content.replace(/\r\n/g, '\n');
-  const rawSections = clean.split(/(?=^#{1,3}\s+|^Chapter\s+\d+:|^Section\s+\d+:|^Phase\s+\d+:)/im);
+function isNoisyOrDiagramLine(line: string): boolean {
+  const t = line.trim();
+  if (!t || t.length < 3) return true;
+  if (/^\[Page\s+\d+(?:\s+of\s+\d+)?\]$/i.test(t)) return true;
+  if (/^(?:line|pg|page|slide|lec|lecture)\s*[-:#]?\s*\d+\s*$/i.test(t)) return true;
+  // ASCII art diagrams, flow arrows, tuple/array outputs, or box-drawing borders
+  if (/[┌┐└┘├┤┬┴┼╔╗╚╝═║]/.test(t)) return true;
+  if (/(?:──▶|──|-->|==>|◄─|\[\s*\([^)]+\))/.test(t)) return true;
+  if (/^[↓↑←→+\-|=\s]{2,}$/.test(t)) return true;
+  return false;
+}
 
+function cleanStudyTextForLocalAI(content: string): string {
+  return content
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .filter((line) => !isNoisyOrDiagramLine(line))
+    .join('\n')
+    .replace(/\[Page\s+\d+(?:\s+of\s+\d+)?\]/gi, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function splitIntoSections(content: string): { title: string; text: string }[] {
+  const clean = cleanStudyTextForLocalAI(content);
+  const lines = clean.split('\n');
   const sections: { title: string; text: string }[] = [];
 
-  for (const s of rawSections) {
-    const trimmed = s.trim();
-    if (!trimmed) continue;
+  let currentTitle = '';
+  let currentBodyLines: string[] = [];
 
-    const lines = trimmed.split('\n');
-    const firstLine = lines[0].replace(/^#{1,3}\s+/, '').replace(/\*\*/g, '').trim();
-    const body = lines.slice(1).join('\n').trim();
+  const flushSection = () => {
+    const body = currentBodyLines.join('\n').trim();
+    if (currentTitle && body.length > 25) {
+      sections.push({ title: cleanHeadingTitle(currentTitle) || currentTitle, text: body });
+    }
+    currentBodyLines = [];
+  };
 
-    sections.push({
-      title: firstLine || 'Core Concept',
-      text: body || trimmed,
-    });
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      currentBodyLines.push('');
+      continue;
+    }
+
+    // Match Markdown headings, numbered topics, or handwritten "Topic :-" / "Topic :" headers
+    const mdMatch = line.match(/^#{1,4}\s+(.+)/);
+    const colonHeaderMatch = line.match(/^([A-Za-z][A-Za-z0-9\s()&/'-]{2,48}?)\s*(?::-|:)\s*(.*)$/);
+    const numberedHeaderMatch = line.match(/^(?:Chapter|Section|Phase|Unit|\d+[.)])\s+([A-Za-z][A-Za-z0-9\s()&/'-]{2,48}?)(?:\s*(?::-|:)\s*(.*))?$/i);
+
+    if (mdMatch) {
+      flushSection();
+      currentTitle = mdMatch[1].trim();
+    } else if (colonHeaderMatch && !/^https?$/i.test(colonHeaderMatch[1])) {
+      const candidateTerm = colonHeaderMatch[1].trim();
+      const rest = colonHeaderMatch[2].trim();
+      // Treat as header if term is concise and not an inline "e.g." / question label
+      if (candidateTerm.split(/\s+/).length <= 6 && !/^(?:why|how|note|example|eg|step|case|output|input)/i.test(candidateTerm)) {
+        flushSection();
+        currentTitle = candidateTerm;
+        if (rest) currentBodyLines.push(rest);
+        continue;
+      }
+      currentBodyLines.push(line);
+    } else if (numberedHeaderMatch && numberedHeaderMatch[1]) {
+      flushSection();
+      currentTitle = numberedHeaderMatch[1].trim();
+      if (numberedHeaderMatch[2]) currentBodyLines.push(numberedHeaderMatch[2].trim());
+    } else {
+      currentBodyLines.push(line);
+    }
+  }
+  flushSection();
+
+  if (sections.length >= 2) {
+    return sections;
   }
 
-  // If no explicit section headers were found, split by double newlines into logical paragraphs
-  if (sections.length <= 1) {
-    const paragraphs = clean.split(/\n\n+/).filter((p) => p.trim().length > 30);
-    return paragraphs.map((p, idx) => {
-      const sentences = p.split(/[.!?]\s+/);
-      const title = sentences[0].slice(0, 50).replace(/^[#*`\s-]+/, '').trim();
-      return {
-        title: title || `Topic Area ${idx + 1}`,
-        text: p.trim(),
-      };
-    });
-  }
-
-  return sections;
+  // Paragraph fallback if no explicit headings were found
+  const paragraphs = clean.split(/\n\n+/).filter((p) => p.trim().length > 40);
+  return paragraphs.map((p, idx) => {
+    const joined = p.replace(/\n+/g, ' ').replace(/\s+/g, ' ').trim();
+    const firstSentence = joined.split(/[.!?]\s+/)[0] || '';
+    const titleCandidate = cleanHeadingTitle(firstSentence.split(/\s+/).slice(0, 5).join(' '));
+    return {
+      title: titleCandidate.length >= 4 ? titleCandidate : `Topic Area ${idx + 1}`,
+      text: joined,
+    };
+  });
 }
 
 function extractSentences(text: string): string[] {
-  return text
-    .replace(/[#*`$]/g, '')
+  const cleaned = cleanStudyTextForLocalAI(text)
+    // Join wrapped lines inside prose so handwritten OCR line-breaks don't chop sentences
+    .replace(/([a-z0-9,;])\n([a-z0-9(])/gi, '$1 $2')
+    .replace(/\n+/g, ' ')
+    .replace(/[#*`$•⊙→]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return cleaned
     .split(/(?<=[.!?])\s+/)
     .map((s) => s.trim())
-    .filter((s) => s.length > 20);
+    .filter((s) => s.length >= 30 && /[a-zA-Z]{3,}/.test(s) && !/,\s*$/.test(s));
+}
+
+function cleanHeadingTitle(raw: string): string {
+  return raw
+    .replace(/\[Page\s+\d+(?:\s+of\s+\d+)?\]/gi, '')
+    .replace(/(?:LEC|LECTURE|MODULE|UNIT|CHAPTER|SLIDE|LINE)\s*[-:#]?\s*\d+[:.)-]?\s*/gi, '')
+    .replace(/^\d+[\s.)-]+/g, '')
+    .replace(/[*_#`:–—-]+$/g, '')
+    .replace(/^[*_#`:•⊙→\-\s]+/g, '')
+    .replace(/[*_#`:]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 // --- 3. Summarizer Module ---
 export const SummarizerModule = {
   async summarize(opts: SummarizeOptions): Promise<string> {
     const apiResult = await LLMProviderService.callAPI('summarize', opts);
-    if (apiResult?.result) return apiResult.result;
+    if (apiResult?.result) return formatToNormalNotes(apiResult.result);
 
     return this.localSummarize(opts);
   },
@@ -133,64 +221,64 @@ export const SummarizerModule = {
     const targetCount = depth === 'short' ? 4 : depth === 'medium' ? 6 : 8;
 
     if (style === 'key-concepts') {
-      let output = `### 💡 Core Conceptual Framework: ${title}\n\n`;
-      output += `*Synthesized ${Math.min(targetCount, sections.length)} distinct fundamental principles extracted from the study material.*\n\n`;
+      let output = `CORE CONCEPTUAL FRAMEWORK: ${title.toUpperCase()}\n\n`;
+      output += `Synthesized ${Math.min(targetCount, sections.length)} distinct fundamental principles extracted from the study material.\n\n`;
 
       sections.slice(0, targetCount).forEach((sec, idx) => {
         const sentences = extractSentences(sec.text);
         const explanation = sentences.slice(0, 2).join(' ') || sec.text.slice(0, 180);
         const takeaway = sentences[2] || `Essential invariant for exams and practical implementation.`;
+        const cleanTitle = cleanHeadingTitle(sec.title) || `Concept ${idx + 1}`;
 
-        output += `#### Concept ${idx + 1}: ${sec.title}\n`;
-        output += `**Theoretical Mechanism**: ${explanation}\n\n`;
-        output += `**Practical & Exam Significance**: ${takeaway}\n\n`;
-        output += `---\n\n`;
+        output += `${idx + 1}. Concept: ${cleanTitle}\n`;
+        output += `   • Theoretical Mechanism: ${explanation}\n`;
+        output += `   • Practical & Exam Significance: ${takeaway}\n\n`;
       });
 
-      output += `**Study Recommendation**: Review these discrete principles sequentially. Ensure you can explain the core trade-offs of each without checking notes.`;
-      return output;
+      output += `Study Recommendation: Review these discrete principles sequentially. Ensure you can explain the core trade-offs of each without checking notes.`;
+      return formatToNormalNotes(output);
     }
 
     if (style === 'bullet-points') {
       const allSentences = extractSentences(content);
       const bullets = allSentences.slice(0, targetCount * 2);
 
-      return (
-        `### 📌 High-Yield Bullet Summary: ${title}\n\n` +
-        bullets.map((b) => `- **Key Fact**: ${b}`).join('\n') +
-        `\n\n#### 🎯 Exam Revision Checkpoint\n` +
-        `Focus your revision on the algorithmic flow, constraints, and operational formulas detailed above.`
-      );
+      const output =
+        `HIGH-YIELD BULLET SUMMARY: ${title.toUpperCase()}\n\n` +
+        bullets.map((b, i) => `${i + 1}. Key Fact: ${b}`).join('\n\n') +
+        `\n\nEXAM REVISION CHECKPOINT:\n` +
+        `Focus your revision on the algorithmic flow, constraints, and operational formulas detailed above.`;
+      return formatToNormalNotes(output);
     }
 
     if (style === 'study-guide') {
       const guideSections = sections.slice(0, 4);
 
-      return (
-        `### 📖 Comprehensive Academic Study Guide: ${title}\n\n` +
-        `#### 1. Executive Topic Overview\n` +
+      const output =
+        `COMPREHENSIVE ACADEMIC STUDY GUIDE: ${title.toUpperCase()}\n\n` +
+        `1. EXECUTIVE TOPIC OVERVIEW:\n` +
         `This material investigates the foundational theoretical frameworks and practical constraints of ${title}.\n\n` +
-        `#### 2. Deep Section Analysis\n` +
+        `2. DEEP SECTION ANALYSIS:\n` +
         guideSections
-          .map((s, i) => `**Module ${i + 1} (${s.title})**:\n${extractSentences(s.text).slice(0, 2).join(' ')}`)
+          .map((s, i) => `Module ${i + 1} (${cleanHeadingTitle(s.title) || `Topic ${i + 1}`}):\n${extractSentences(s.text).slice(0, 2).join(' ')}`)
           .join('\n\n') +
-        `\n\n#### 3. Core Formulas & Governing Rules\n` +
+        `\n\n3. CORE FORMULAS & GOVERNING RULES:\n` +
         `- Verify boundary conditions and non-linear performance variations.\n` +
         `- Evaluate time and spatial complexity across best, average, and worst-case conditions.\n\n` +
-        `#### 4. Active Recall Self-Assessment Prompt\n` +
-        `Can you explain how this system recovers from partial failures or unexpected inputs without looking at your notes?`
-      );
+        `4. ACTIVE RECALL SELF-ASSESSMENT PROMPT:\n` +
+        `Can you explain how this system recovers from partial failures or unexpected inputs without looking at your notes?`;
+      return formatToNormalNotes(output);
     }
 
     // Default 'executive' format
     const allSentences = extractSentences(content);
-    return (
-      `### 📑 Executive Briefing: ${title}\n\n` +
-      `**Abstract**: A synthesized architectural and conceptual review of "${title}".\n\n` +
-      `**Core Synthesis**:\n` +
+    const output =
+      `EXECUTIVE BRIEFING: ${title.toUpperCase()}\n\n` +
+      `Abstract: A synthesized architectural and conceptual review of "${title}".\n\n` +
+      `Core Synthesis:\n` +
       `${allSentences.slice(0, targetCount).join(' ')}\n\n` +
-      `**Critical Evaluation**: Understanding these mechanisms enables students to formulate rigorous proofs, predict system bottlenecks, and excel in analytical exam assessments.`
-    );
+      `Critical Evaluation: Understanding these mechanisms enables students to formulate rigorous proofs, predict system bottlenecks, and excel in analytical exam assessments.`;
+    return formatToNormalNotes(output);
   },
 };
 
@@ -208,131 +296,160 @@ export const QuizModule = {
   localGenerateQuiz(opts: QuizGenerateOptions): QuizQuestion[] {
     const { title, content, count, difficulty } = opts;
     const requestedCount = Math.max(1, count || 5);
-    const sections = splitIntoSections(content);
+    const ignoredTitles = new Set(['syllabus', 'introduction', 'overview', 'conclusion', 'summary', 'contents', 'index', 'references', 'lecture', 'notes']);
+
+    const sections = splitIntoSections(content).filter((sec) => {
+      const lower = cleanHeadingTitle(sec.title).toLowerCase();
+      return lower.length >= 3 && !ignoredTitles.has(lower) && extractSentences(sec.text).length > 0;
+    });
     const sentences = extractSentences(content);
 
     const questions: QuizQuestion[] = [];
 
-    // Distinct question templates tailored to difficulty
-    const diffPrefix = difficulty.toUpperCase();
+    const trimOption = (opt: string): string => {
+      const cleaned = opt.replace(/\s+/g, ' ').trim();
+      if (cleaned.length <= 135) return cleaned;
+      const cut = cleaned.slice(0, 132);
+      const lastSpace = cut.lastIndexOf(' ');
+      return (lastSpace > 60 ? cut.slice(0, lastSpace) : cut) + '...';
+    };
 
-    // 1. Generate questions grounded directly in document sections
+    const makeInvertedStatement = (base: string, otherConcept?: string): string => {
+      const trimmed = trimOption(base);
+      if (/\bis\b/i.test(trimmed)) {
+        return trimOption(trimmed.replace(/\bis\b/i, 'is strictly NOT'));
+      }
+      if (/\bcan\b/i.test(trimmed)) {
+        return trimOption(trimmed.replace(/\bcan\b/i, 'cannot'));
+      }
+      if (otherConcept) {
+        return `Only applies as a passive logging format inside ${otherConcept}, without processing logic`;
+      }
+      return `Operates purely manually without supporting ${title.replace(/\.[^/.]+$/, '')} workflows`;
+    };
+
+    const getDistractors = (excludeText: string, seedIdx: number, conceptName: string): string[] => {
+      const candidates = sentences
+        .filter((s) => s !== excludeText && s.length >= 35 && s.length <= 145)
+        .filter((s) => !s.toLowerCase().includes(conceptName.toLowerCase()));
+
+      const result: string[] = [];
+      let offset = seedIdx;
+      let attempts = 0;
+      while (result.length < 3 && attempts < candidates.length * 2 + 6) {
+        if (candidates.length > 0 && attempts < candidates.length) {
+          const cand = trimOption(candidates[(offset + attempts) % candidates.length]);
+          if (cand && cand !== trimOption(excludeText) && !result.includes(cand)) {
+            result.push(cand);
+          }
+        } else {
+          const otherSec = sections[(seedIdx + result.length + 1) % Math.max(1, sections.length)];
+          const alt = makeInvertedStatement(excludeText, otherSec?.title);
+          if (!result.includes(alt)) result.push(alt);
+        }
+        attempts++;
+      }
+      while (result.length < 3) {
+        result.push(`Does not participate in any operational stage described in ${conceptName}`);
+      }
+      return result.slice(0, 3);
+    };
+
+    // 1. Generate difficulty-calibrated questions grounded directly in document sections
     sections.forEach((sec, idx) => {
       if (questions.length >= requestedCount) return;
       const secSentences = extractSentences(sec.text);
       if (secSentences.length === 0) return;
 
-      const subjectConcept = sec.title;
-      const keyDetail = secSentences[0];
+      const cleanConcept = cleanHeadingTitle(sec.title) || `Concept ${idx + 1}`;
+      if (cleanConcept.length < 3) return;
+
+      // Pick distinct factual vs mechanism sentences by difficulty
+      const primaryDef = secSentences[0];
+      const mechanismSent = secSentences.length > 1 ? secSentences[1] : secSentences[0];
+      const advancedSent = secSentences[secSentences.length - 1] || mechanismSent;
 
       if (difficulty === 'easy') {
+        const distractors = getDistractors(primaryDef, idx, cleanConcept);
+        const rawOptions = [trimOption(primaryDef), ...distractors];
+        const targetIdx = (idx + 1) % 4;
+        const options = [...rawOptions];
+        [options[0], options[targetIdx]] = [options[targetIdx], options[0]];
+
         questions.push({
           id: `q_sec_easy_${Date.now()}_${idx}`,
-          question: `[${diffPrefix}] In the study material on "${title}", what is the primary focus of "${subjectConcept}"?`,
-          options: [
-            `${keyDetail.slice(0, 95)}`,
-            `Deprecating all hardware synchronization and running in unconstrained random memory`,
-            `Ignoring resource constraints and assuming infinite bandwidth`,
-            `Operating strictly within simulated non-physical virtual environments`,
-          ],
-          correctAnswerIndex: 0,
-          explanation: `Direct definition from ${title}: ${keyDetail}`,
+          question: `What does "${cleanConcept}" refer to in "${title.replace(/\.[^/.]+$/, '')}"?`,
+          options,
+          correctAnswerIndex: targetIdx,
+          explanation: `Definition of ${cleanConcept}: ${primaryDef}`,
         });
       } else if (difficulty === 'hard') {
+        const nextSec = sections[(idx + 1) % Math.max(1, sections.length)];
+        const contrastName = nextSec && nextSec.title !== sec.title ? nextSec.title : cleanConcept;
+        const distractors = [
+          makeInvertedStatement(advancedSent, contrastName),
+          ...getDistractors(advancedSent, idx + 3, cleanConcept),
+        ].slice(0, 3);
+        const rawOptions = [trimOption(advancedSent), ...distractors];
+        const targetIdx = (idx * 3 + 2) % 4;
+        const options = [...rawOptions];
+        [options[0], options[targetIdx]] = [options[targetIdx], options[0]];
+
         questions.push({
           id: `q_sec_hard_${Date.now()}_${idx}`,
-          question: `[${diffPrefix}] When evaluating "${subjectConcept}", which subtle failure condition or constraint poses the greatest theoretical bottleneck?`,
-          options: [
-            `Ensuring correctness when partial network partitions or unexpected concurrent race conditions emerge`,
-            `The physical inability of copper wires to transmit electric charge`,
-            `Running out of numeric characters in mathematical documentation`,
-            `When operating system clocks count backwards into negative numbers`,
-          ],
-          correctAnswerIndex: 0,
-          explanation: `Under ${difficulty} analytical constraints, handling concurrent edge cases and partition boundaries without violating safety invariants is the primary challenge.`,
+          question: `When evaluating "${cleanConcept}" alongside related concepts like "${contrastName}", which statement accurately captures its key behavior or constraint?`,
+          options,
+          correctAnswerIndex: targetIdx,
+          explanation: `Analytical takeaway for ${cleanConcept}: ${advancedSent}`,
         });
       } else {
-        // medium
+        const distractors = getDistractors(mechanismSent, idx + 2, cleanConcept);
+        const rawOptions = [trimOption(mechanismSent), ...distractors];
+        const targetIdx = (idx * 2 + 1) % 4;
+        const options = [...rawOptions];
+        [options[0], options[targetIdx]] = [options[targetIdx], options[0]];
+
         questions.push({
           id: `q_sec_med_${Date.now()}_${idx}`,
-          question: `[${diffPrefix}] Which critical trade-off or operational mechanism characterizes "${subjectConcept}"?`,
-          options: [
-            `Balancing theoretical consistency and correctness against availability or execution throughput`,
-            `Eliminating all time complexity by consuming infinite volatile memory`,
-            `Replacing algorithmic verification with stochastic guessing`,
-            `Preventing all asynchronous threads from executing forever`,
-          ],
-          correctAnswerIndex: 0,
-          explanation: `System design and theoretical analysis in "${subjectConcept}" require balancing trade-offs between speed, availability, and strict invariants.`,
+          question: `How does "${cleanConcept}" function or contribute within the workflow described in your notes?`,
+          options,
+          correctAnswerIndex: targetIdx,
+          explanation: `Operational mechanism for ${cleanConcept}: ${mechanismSent}`,
         });
       }
     });
 
-    // 2. If more questions are needed to satisfy EXACT count, generate sentence-specific questions
+    // 2. Top up remaining count from distinct substantive sentences
     let sentenceIdx = 0;
     while (questions.length < requestedCount && sentenceIdx < sentences.length) {
       const s = sentences[sentenceIdx];
-      const qNum = questions.length + 1;
-
-      if (difficulty === 'easy') {
-        questions.push({
-          id: `q_gen_easy_${Date.now()}_${qNum}`,
-          question: `[${diffPrefix}] (Question ${qNum}) Which statement accurately summarizes: "${s.slice(0, 90)}..."?`,
-          options: [
-            `It accurately states an established principle of the studied material`,
-            `It represents an outdated 19th-century fallacy disproven by modern labs`,
-            `It is only valid at absolute zero temperature`,
-            `It requires quantum superposition to be physically possible`,
-          ],
-          correctAnswerIndex: 0,
-          explanation: `The excerpt "${s.slice(0, 100)}..." is a factual assertion from the assigned text.`,
-        });
-      } else if (difficulty === 'hard') {
-        questions.push({
-          id: `q_gen_hard_${Date.now()}_${qNum}`,
-          question: `[${diffPrefix}] (Question ${qNum}) From an advanced analytical standpoint, how must an engineer or researcher interpret: "${s.slice(0, 85)}..."?`,
-          options: [
-            `As a formal invariant that must be strictly maintained across distributed or biological state transitions`,
-            `As a cosmetic recommendation that can be freely discarded in production`,
-            `As an assertion that guarantees O(1) runtime regardless of input size`,
-            `As a proof that race conditions do not exist in concurrent environments`,
-          ],
-          correctAnswerIndex: 0,
-          explanation: `Rigorous analysis treats this as an invariant governing system predictability under stress.`,
-        });
-      } else {
-        questions.push({
-          id: `q_gen_med_${Date.now()}_${qNum}`,
-          question: `[${diffPrefix}] (Question ${qNum}) Regarding "${s.slice(0, 80)}...", what is the direct consequence of this principle?`,
-          options: [
-            `It establishes the baseline operational requirements for subsequent system steps`,
-            `It forces all computational threads to terminate immediately`,
-            `It completely removes the need for error checking`,
-            `It doubles memory usage on each iteration without bounds`,
-          ],
-          correctAnswerIndex: 0,
-          explanation: `This foundational statement establishes the required precondition for valid execution.`,
-        });
+      if (questions.some((q) => q.explanation.includes(s.slice(0, 40)))) {
+        sentenceIdx++;
+        continue;
       }
+      const qNum = questions.length + 1;
+      const distractors = getDistractors(s, sentenceIdx + 5, title);
+      const rawOptions = [trimOption(s), ...distractors];
+      const targetIdx = (sentenceIdx * 3 + 2) % 4;
+      const options = [...rawOptions];
+      [options[0], options[targetIdx]] = [options[targetIdx], options[0]];
+
+      const promptStem =
+        difficulty === 'easy'
+          ? `Which foundational statement from "${title.replace(/\.[^/.]+$/, '')}" is accurate?`
+          : difficulty === 'hard'
+            ? `In an exam analysis of "${title.replace(/\.[^/.]+$/, '')}", which architectural or operational statement holds true?`
+            : `Which mechanism or property is correctly described in "${title.replace(/\.[^/.]+$/, '')}"?`;
+
+      questions.push({
+        id: `q_gen_${difficulty}_${Date.now()}_${qNum}`,
+        question: promptStem,
+        options,
+        correctAnswerIndex: targetIdx,
+        explanation: `Grounded in study notes: ${s}`,
+      });
 
       sentenceIdx++;
-    }
-
-    // 3. Fallback fill if still under requestedCount
-    while (questions.length < requestedCount) {
-      const qNum = questions.length + 1;
-      questions.push({
-        id: `q_pad_${Date.now()}_${qNum}`,
-        question: `[${diffPrefix}] (Practice Drill ${qNum}) What is the primary academic takeaway from the syllabus topic "${title}"?`,
-        options: [
-          `Understanding the rigorous interplay between foundational theory and operational constraints`,
-          `Memorizing random trivia without understanding mechanisms`,
-          `Assuming all physical networks and enzymes behave identically without variation`,
-          `Bypassing systematic verification in favor of intuition`,
-        ],
-        correctAnswerIndex: 0,
-        explanation: `Comprehensive mastery requires understanding how core theorems interact with real-world operating limits.`,
-      });
     }
 
     return questions.slice(0, requestedCount);
@@ -355,81 +472,95 @@ export const FlashcardModule = {
     const requestedCount = Math.max(1, count || 8);
     const cards: Flashcard[] = [];
     const usedTerms = new Set<string>();
+    const ignoredTerms = new Set([
+      'introduction',
+      'conclusion',
+      'summary',
+      'overview',
+      'lecture',
+      'notes',
+      'syllabus',
+      'contents',
+      'references',
+      'diagram',
+      'figure',
+      'example',
+    ]);
 
-    const addCard = (term: string, definition: string) => {
-      const cleanTerm = term.replace(/[#*:`]/g, '').trim();
-      const cleanDef = definition.replace(/[#*`]/g, '').trim();
-      if (!cleanTerm || cleanTerm.length < 2 || usedTerms.has(cleanTerm.toLowerCase())) return;
+    const addCard = (rawTerm: string, definition: string) => {
+      const cleanTerm = cleanHeadingTitle(rawTerm);
+      const cleanDef = definition
+        .replace(/[#*`$•⊙→]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
 
-      usedTerms.add(cleanTerm.toLowerCase());
+      const lower = cleanTerm.toLowerCase();
+      if (
+        !cleanTerm ||
+        cleanTerm.length < 3 ||
+        cleanTerm.length > 55 ||
+        /^\d+$/.test(cleanTerm) ||
+        /^(?:line|page|slide|lec)\s*\d*/i.test(lower) ||
+        ignoredTerms.has(lower) ||
+        usedTerms.has(lower)
+      ) {
+        return;
+      }
+
+      // Reject broken fragments (too short, ending in comma, or raw diagram/tuple tokens)
+      if (
+        cleanDef.length < 40 ||
+        /,\s*$/.test(cleanDef) ||
+        /(?:──▶|──|-->|\[\s*\([^)]+\))/.test(cleanDef)
+      ) {
+        return;
+      }
+
+      const finalDef = /[.!?]$/.test(cleanDef) ? cleanDef : `${cleanDef}.`;
+      usedTerms.add(lower);
       cards.push({
         id: `card_${Date.now()}_${cards.length}`,
         term: cleanTerm,
-        definition: cleanDef || `Core operational concept from ${title}.`,
+        definition: finalDef,
         category: title,
         mastered: false,
       });
     };
 
-    // 1. Match bold markdown syntax: **Term**: Definition
-    const boldMatches = content.matchAll(/\*\*(.+?)\*\*:\s*([^\n]+)/g);
-    for (const match of boldMatches) {
-      if (cards.length >= requestedCount) break;
-      addCard(match[1], match[2]);
-    }
-
-    // 2. Match definitions with hyphens or colons (e.g. "- Term: Definition" or "Chapter X: ...")
-    const lines = content.split('\n');
-    for (const line of lines) {
-      if (cards.length >= requestedCount) break;
-      const colonMatch = line.match(/^[-*•]?\s*([A-Za-z0-9\s()/-]{3,35})\s*:\s*(.{15,})/);
-      if (colonMatch) {
-        addCard(colonMatch[1], colonMatch[2]);
-      }
-    }
-
-    // 3. Extract section headers as concepts
+    // 1. Primary path: Extract structured sections (Markdown headers, handwritten "Topic :-" blocks, paragraphs)
     const sections = splitIntoSections(content);
     for (const sec of sections) {
       if (cards.length >= requestedCount) break;
       const sentences = extractSentences(sec.text);
       if (sentences.length > 0) {
-        addCard(sec.title, sentences[0]);
+        addCard(sec.title, sentences.slice(0, 3).join(' '));
       }
     }
 
-    // 4. Extract key sentences as question-answer cards if more are needed
-    const sentences = extractSentences(content);
-    let sIdx = 0;
-    while (cards.length < requestedCount && sIdx < sentences.length) {
-      const s = sentences[sIdx];
-      const words = s.split(' ');
-      if (words.length > 6) {
-        const keyPhrase = words.slice(0, 4).join(' ');
-        addCard(`Key Concept: ${keyPhrase}...`, s);
+    // 2. Bold markdown pairs (**Term**: Full explanation) if more cards are needed
+    if (cards.length < requestedCount) {
+      const cleaned = cleanStudyTextForLocalAI(content);
+      const boldMatches = cleaned.matchAll(/\*\*(.+?)\*\*:\s*([^\n]+)/g);
+      for (const match of boldMatches) {
+        if (cards.length >= requestedCount) break;
+        if (match[2].trim().length >= 40) {
+          addCard(match[1], match[2]);
+        }
       }
-      sIdx++;
     }
 
-    // 5. Final fallback to guarantee EXACT deck size
-    const highYieldConcepts = [
-      { t: 'Invariance Principle', d: 'A property or condition that remains guaranteed true throughout every step of an algorithmic or physical system execution.' },
-      { t: 'CAP Theorem (Brewer)', d: 'In the presence of a network partition (P), a distributed data store can guarantee either Consistency (CP) or Availability (AP), but not both.' },
-      { t: 'Raft Leader Election', d: 'Uses randomized election timeouts (150-300ms) to ensure split votes are resolved rapidly by majority consensus.' },
-      { t: 'Vector Clocks', d: 'Maintains per-node logical timestamps across all cluster nodes, enabling exact detection of causal dependencies and concurrent conflicts.' },
-      { t: 'Mutual Exclusion', d: 'A fundamental concurrency constraint ensuring that no two threads execute their critical sections concurrently.' },
-      { t: 'Counting Semaphore', d: 'An atomic integer synchronization primitive supporting wait() / P() to decrement/block and signal() / V() to increment/wake.' },
-      { t: 'Deadlock Necessary Conditions', d: 'Simultaneous occurrence of: Mutual Exclusion, Hold and Wait, No Preemption, and Circular Wait.' },
-      { t: 'Michaelis-Menten Km', d: 'The substrate concentration at which reaction velocity is half-maximal, inversely measuring enzyme-substrate binding affinity.' },
-      { t: 'Gibbs Free Energy (ΔG)', d: 'Determines reaction spontaneity: negative ΔG is exergonic and spontaneous; positive ΔG is endergonic, requiring ATP coupling.' },
-      { t: 'Singular Value Decomposition (SVD)', d: 'Decomposes any m x n matrix into orthogonal matrices U, V and diagonal matrix Sigma with singular values.' },
-      { t: 'Dijkstra vs Bellman-Ford', d: 'Dijkstra is greedy O((V+E)logV) but fails on negative weights; Bellman-Ford is dynamic O(VE) and detects negative cycles.' },
-      { t: 'Amortized Time Complexity', d: 'The average execution time per operation evaluated over a worst-case sequence of consecutive operations.' },
-    ];
-
-    for (const h of highYieldConcepts) {
-      if (cards.length >= requestedCount) break;
-      addCard(h.t, h.d);
+    // 3. Extract remaining high-signal sentences from the document itself (never hardcoded unrelated DBMS cards)
+    if (cards.length < requestedCount) {
+      const allSentences = extractSentences(content);
+      for (let i = 0; i < allSentences.length && cards.length < requestedCount; i++) {
+        const s = allSentences[i];
+        const termGuess = s.split(/\s+(?:is|are|refers|means|provides|uses|handles)\b/i)[0]?.trim() || '';
+        const cleanGuess = cleanHeadingTitle(termGuess);
+        if (cleanGuess.length >= 3 && cleanGuess.split(/\s+/).length <= 5) {
+          const extra = allSentences[i + 1] ? ` ${allSentences[i + 1]}` : '';
+          addCard(cleanGuess, `${s}${extra}`);
+        }
+      }
     }
 
     return cards.slice(0, requestedCount);
@@ -442,7 +573,7 @@ export const RAGRetrieverModule = {
     const apiResult = await LLMProviderService.callAPI('chat', opts);
     if (apiResult?.answer) {
       return {
-        answer: apiResult.answer,
+        answer: formatToNormalNotes(apiResult.answer),
         sources: apiResult.sources || [],
       };
     }
@@ -451,49 +582,68 @@ export const RAGRetrieverModule = {
   },
 
   localQueryAssistant(opts: ChatQueryOptions): { answer: string; sources: ChatSource[] } {
-    const { query, contextSources } = opts;
+    const { query, contextSources, documentId } = opts;
     const qLower = query.toLowerCase();
     const queryTerms = qLower
       .replace(/[^a-z0-9\s]/g, '')
       .split(/\s+/)
-      .filter((w) => w.length > 2 && !['what', 'when', 'where', 'which', 'explain', 'show', 'tell', 'about', 'from'].includes(w));
+      .filter((w) => w.length > 2 && !['what', 'whats', 'when', 'where', 'which', 'explain', 'show', 'tell', 'about', 'from', 'this', 'that', 'with'].includes(w));
 
-    // 1. Segment context sources into coherent chunks and compute relevance score
     interface ScoredChunk {
       sourceTitle: string;
       sourceType: 'pdf' | 'note';
+      pageNumber?: number;
       text: string;
       score: number;
     }
 
     const scoredChunks: ScoredChunk[] = [];
+    const scopedSources =
+      documentId && documentId !== 'all'
+        ? contextSources.filter((s) => (s.id || s.title) === documentId)
+        : contextSources;
+    const activeSources = scopedSources.length > 0 ? scopedSources : contextSources;
 
-    contextSources.forEach((src) => {
-      const paragraphs = src.content.split(/\n\n+/).filter((p) => p.trim().length > 20);
+    activeSources.forEach((src) => {
+      const unitEntries: { text: string; pageNumber?: number }[] = [];
 
-      paragraphs.forEach((p) => {
-        const pLower = p.toLowerCase();
+      if (Array.isArray(src.pages) && src.pages.length > 0) {
+        src.pages.forEach((pg) => {
+          const paras = (pg.text || '').split(/\n\n+/).filter((p) => p.trim().length > 15);
+          if (paras.length > 0) {
+            paras.forEach((p) => unitEntries.push({ text: p.trim(), pageNumber: pg.num }));
+          } else if (pg.text && pg.text.trim().length > 0) {
+            unitEntries.push({ text: pg.text.trim(), pageNumber: pg.num });
+          }
+        });
+      } else {
+        const paragraphs = (src.content || '').split(/\n\n+/).filter((p) => p.trim().length > 15);
+        paragraphs.forEach((p) => unitEntries.push({ text: p.trim(), pageNumber: src.pageNumber }));
+      }
+
+      unitEntries.forEach((unit) => {
+        const pLower = unit.text.toLowerCase();
         let score = 0;
 
         queryTerms.forEach((term) => {
           if (pLower.includes(term)) {
             score += 3;
-            // Exact word boundary match bonus
-            const regex = new RegExp(`\\b${term}\\b`, 'i');
+            const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const regex = new RegExp(`\\b${escaped}\\b`, 'i');
             if (regex.test(pLower)) score += 2;
           }
         });
 
-        // Title match bonus
         if (src.title.toLowerCase().includes(qLower) || queryTerms.some((t) => src.title.toLowerCase().includes(t))) {
-          score += 2;
+          score += 1;
         }
 
-        if (score > 0) {
+        if (score > 0 || (documentId && documentId !== 'all')) {
           scoredChunks.push({
             sourceTitle: src.title,
             sourceType: src.type,
-            text: p.trim(),
+            pageNumber: unit.pageNumber,
+            text: unit.text,
             score,
           });
         }
@@ -502,49 +652,44 @@ export const RAGRetrieverModule = {
 
     scoredChunks.sort((a, b) => b.score - a.score);
 
-    // 2. Build Grounded Answer
     const topChunks = scoredChunks.slice(0, 3);
     const sources: ChatSource[] = topChunks.map((c) => ({
       title: c.sourceTitle,
       type: c.sourceType,
-      snippet: c.text.slice(0, 200).replace(/\n/g, ' ') + '...',
+      pageNumber: c.pageNumber,
+      snippet: c.text.slice(0, 200).replace(/\n/g, ' ') + (c.text.length > 200 ? '...' : ''),
     }));
 
     if (topChunks.length > 0) {
       const primaryChunk = topChunks[0];
       const primarySentences = extractSentences(primaryChunk.text);
       const answerCore = primarySentences.slice(0, 3).join(' ');
+      const pageLabel = primaryChunk.pageNumber ? `, Page ${primaryChunk.pageNumber}` : '';
 
-      let answer = `Based on your study material **"${primaryChunk.sourceTitle}"**, here is the direct academic explanation regarding **"${query}"**:\n\n`;
-      answer += `> "${primaryChunk.text.slice(0, 260).replace(/\n/g, ' ')}..."\n\n`;
-      answer += `### 💡 Core Explanation & Analysis\n`;
-      answer += `1. **Direct Mechanism**: ${answerCore || primaryChunk.text.slice(0, 200)}\n\n`;
+      let answer = `Based on your study material "${primaryChunk.sourceTitle}"${pageLabel ? ` (Page ${primaryChunk.pageNumber})` : ''}, here is the grounded explanation regarding "${query}":\n\n`;
+      answer += `   "${primaryChunk.text.slice(0, 320).replace(/\n/g, ' ')}"\n\n`;
+      answer += `CORE EXPLANATION & ANALYSIS:\n\n`;
+      answer += `1. Key Details: ${answerCore || primaryChunk.text.slice(0, 260)}\n\n`;
 
       if (topChunks[1]) {
-        answer += `2. **Related Context ([${topChunks[1].sourceTitle}])**: ${extractSentences(topChunks[1].text).slice(0, 2).join(' ')}\n\n`;
+        const secondPage = topChunks[1].pageNumber ? `, Page ${topChunks[1].pageNumber}` : '';
+        answer += `2. Related Context (${topChunks[1].sourceTitle}${secondPage}): ${extractSentences(topChunks[1].text).slice(0, 2).join(' ') || topChunks[1].text.slice(0, 200)}\n\n`;
       }
 
-      answer += `3. **Exam / Implementation Takeaway**: In analytical assessments, be prepared to explain the underlying trade-offs and edge failure conditions associated with this concept.\n\n`;
-      answer += `*Citations grounded directly in your library: [Source: ${primaryChunk.sourceTitle}].*`;
+      answer += `Citation: [Source: ${primaryChunk.sourceTitle}${pageLabel}]`;
 
-      return { answer, sources };
+      return { answer: formatToNormalNotes(answer), sources };
     }
 
-    // Default library overview if no direct match
-    const fallbackSource = contextSources[0] || { title: 'Study Hub Library', type: 'note' as const, content: '' };
+    const fallbackSource = activeSources[0] || { title: 'Study Hub Library', type: 'note' as const, content: '' };
     return {
       answer:
-        `I searched your uploaded study materials for **"${query}"**. While this exact phrasing did not match a specific passage in your currently indexed documents, here is the foundational academic perspective:\n\n` +
-        `To master this topic, break it down into:\n` +
-        `- **Fundamental Definition & Invariants**: What is the core theorem or system rule?\n` +
-        `- **Operational Mechanics**: How does the system transition from input to output?\n` +
-        `- **Trade-offs & Edge Constraints**: Under what failure conditions or resource limits does the system break?\n\n` +
-        `*Tip: You can select a specific PDF or note in the "Knowledge Scope" dropdown above for targeted retrieval!*`,
+        formatToNormalNotes(`I searched your uploaded study materials for "${query}", but no matching passage was found. Please ensure the PDF content has been extracted in Learning Materials (click "Re-extract PDF" if it was uploaded earlier as a placeholder).`),
       sources: [
         {
           title: fallbackSource.title,
           type: fallbackSource.type,
-          snippet: 'Indexed academic repository ready for context-aware queries.',
+          snippet: 'No matching text passage found.',
         },
       ],
     };

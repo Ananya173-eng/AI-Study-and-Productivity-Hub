@@ -3,9 +3,11 @@ import crypto from 'crypto';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { dbService } from '@/lib/db-service';
 import { uploadToStorage } from '@/lib/s3';
+import { parsePdfBuffer } from '@/lib/pdf-parser';
 import { StudyMaterial } from '@/types';
 
 export const runtime = 'nodejs';
+export const maxDuration = 300;
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 Bytes';
@@ -58,11 +60,37 @@ export async function POST(req: NextRequest) {
         pageCount: body.pageCount || 1,
         tags: Array.isArray(body.tags) ? body.tags : [],
         isAnalyzed: Boolean(body.isAnalyzed),
+        isVisualOnly: Boolean(body.isVisualOnly),
+        needsVisionOcr: Boolean(body.needsVisionOcr),
         contentHash: body.contentHash,
-      };
+        ...(body.fileUrl ? { fileUrl: body.fileUrl } : {}),
+        ...(body.s3Key ? { s3Key: body.s3Key } : {}),
+      } as StudyMaterial;
 
       const saved = await dbService.saveMaterial(userId, matToSave);
-      return NextResponse.json({ success: true, material: saved }, { status: 201 });
+
+      // Index material in semantic vector store for RAG
+      try {
+        const { vectorStore } = await import('@/lib/rag/vector-store');
+        if (Array.isArray(body.pages) && body.pages.length > 0) {
+          await vectorStore.indexPdfDocument(userId, matToSave.id, matToSave.name, body.pages);
+        } else {
+          await vectorStore.indexGenericDocument(userId, matToSave.id, matToSave.name, 'pdf', matToSave.fullText);
+        }
+      } catch (vecErr) {
+        console.warn('Vector indexing notice:', vecErr);
+      }
+
+      return NextResponse.json(
+        {
+          success: true,
+          material: {
+            ...saved,
+            ...(Array.isArray(body.pages) ? { pages: body.pages } : {}),
+          },
+        },
+        { status: 201 }
+      );
     }
 
     // Multipart form file upload
@@ -88,47 +116,20 @@ export async function POST(req: NextRequest) {
       userId,
     });
 
-    // 3. Extract text from PDF using PDFParse
-    let extractedText = '';
-    let pageCount = Math.max(1, Math.round(file.size / 250000));
-
-    try {
-      const { PDFParse } = await import('pdf-parse');
-      const parser = new PDFParse({ data: buffer });
-      const textResult = await parser.getText();
-      pageCount = textResult.total || 1;
-
-      if (textResult.text && textResult.text.trim().length > 0) {
-        extractedText = textResult.text
-          .replace(/\r\n/g, '\n')
-          .replace(/\n\s*\n\s*\n+/g, '\n\n')
-          .replace(/-- \d+ of \d+ --/g, '')
-          .trim();
-      }
-      await parser.destroy();
-    } catch (parseErr) {
-      console.warn('PDF parser notice, using stream inspection:', parseErr);
+    if (formData.get('saveFileOnly') === 'true') {
+      return NextResponse.json(
+        {
+          success: true,
+          fileUrl: storageResult.url,
+          s3Key: storageResult.key,
+          storageType: storageResult.isS3 ? 'S3-compatible' : 'Local Fallback',
+        },
+        { status: 201 }
+      );
     }
 
-    if (!extractedText || extractedText.length < 20) {
-      const rawText = buffer.toString('utf-8');
-      const textChunks: string[] = [];
-      const regex = /\(([^)]+)\)\s*Tj|\[([^\]]+)\]\s*TJ/g;
-      let match;
-      while ((match = regex.exec(rawText)) !== null) {
-        const text = match[1] || match[2] || '';
-        if (text && text.length > 1) {
-          textChunks.push(text.replace(/\\([()\\])/g, '$1'));
-        }
-      }
-      if (textChunks.length > 10) {
-        extractedText = textChunks.join(' ').replace(/\s+/g, ' ').trim();
-      }
-    }
-
-    if (!extractedText || extractedText.trim().length === 0) {
-      extractedText = `Document: ${file.name}\n\n[Note: This PDF is an image-scanned document or protected with custom font encoding. The document metadata and title have been indexed successfully.]`;
-    }
+    // 3. Extract text from PDF using unified parsePdfBuffer
+    const extracted = await parsePdfBuffer(buffer, file.name);
 
     // 4. Save to PostgreSQL via Prisma
     const materialId = `mat_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
@@ -145,23 +146,38 @@ export async function POST(req: NextRequest) {
       fileSizeFormatted: formatBytes(file.size),
       mimeType: file.type || 'application/pdf',
       uploadDate: new Date().toISOString(),
-      textSnippet: extractedText.slice(0, 320) + (extractedText.length > 320 ? '...' : ''),
-      fullText: extractedText,
-      pageCount,
+      textSnippet: extracted.snippet,
+      fullText: extracted.text,
+      pageCount: extracted.pageCount,
       tags: parsedTags,
       isAnalyzed: true,
-      contentHash: hash,
+      contentHash: extracted.hash,
       s3Key: storageResult.key,
       fileUrl: storageResult.url,
     };
 
     const saved = await dbService.saveMaterial(userId, newMaterial as any);
 
+    // Index PDF pages or extracted text in semantic vector store for RAG
+    try {
+      const { vectorStore } = await import('@/lib/rag/vector-store');
+      if (extracted.pages && extracted.pages.length > 0) {
+        await vectorStore.indexPdfDocument(userId, newMaterial.id, newMaterial.name, extracted.pages);
+      } else {
+        await vectorStore.indexGenericDocument(userId, newMaterial.id, newMaterial.name, 'pdf', extracted.text);
+      }
+    } catch (vecErr) {
+      console.warn('Vector indexing background notice:', vecErr);
+    }
+
     return NextResponse.json(
       {
         success: true,
         material: {
           ...saved,
+          pages: extracted.pages,
+          isVisualOnly: extracted.isVisualOnly,
+          sparsePages: extracted.sparsePages,
           fileUrl: storageResult.url,
           s3Key: storageResult.key,
           storageType: storageResult.isS3 ? 'S3-compatible' : 'Local Fallback',

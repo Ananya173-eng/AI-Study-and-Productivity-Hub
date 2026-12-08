@@ -48,6 +48,12 @@ export async function DELETE(
     }
 
     await dbService.deleteMaterial(userId, id);
+
+    try {
+      const { vectorStore } = await import('@/lib/rag/vector-store');
+      await vectorStore.deleteDocument(userId, id);
+    } catch {}
+
     return NextResponse.json({ success: true, message: 'Material and file deleted' });
   } catch (err: any) {
     return NextResponse.json(

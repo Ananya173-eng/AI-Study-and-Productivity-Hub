@@ -1,12 +1,17 @@
 
 import express from "express";
 import cors from "cors";
+import prisma from "./config/prisma.js";
 import authRoutes from "./modules/auth/auth.routes.js";
 import { authMiddleware } from "./middlewares/auth.middleware.js";
 import notesRoutes from "./modules/notes/notes.routes.js";
 import tasksRoutes from "./modules/tasks/tasks.routes.js";
 import dashboardRoutes from "./modules/dashboard/dashboard.routes.js";
 import materialsRoutes from "./modules/materials/materials.routes.js";
+import quizzesRoutes from "./modules/quizzes/quizzes.routes.js";
+import flashcardsRoutes from "./modules/flashcards/flashcards.routes.js";
+import aiSummarizerRoutes from "./modules/ai-summarizer/ai-summarizer.routes.js";
+import studyAssistantRoutes from "./modules/study-assistant/study-assistant.routes.js";
 
 const app = express();
 
@@ -44,7 +49,7 @@ app.get("/", (_req, res) => {
       <div class="container">
         <span class="badge">● Server Active</span>
         <h1>AI Study Hub - Backend API</h1>
-        <p>Aapka standalone Express backend server port 5000 par successfully chal raha hai! Ye ek API server hai jo JSON data provide karta hai.</p>
+        <p>Your standalone Express backend server is running successfully on port 5000! This is an API server that provides JSON data.</p>
         
         <div class="card">
           <div class="endpoint">
@@ -64,6 +69,10 @@ app.get("/", (_req, res) => {
             <span style="color:#94a3b8">User Login</span>
           </div>
           <div class="endpoint">
+            <div><span class="method get">GET</span> <span class="route">/api/auth/me</span></div>
+            <span style="color:#94a3b8">Current User Profile (Token Required)</span>
+          </div>
+          <div class="endpoint">
             <div><span class="method get">GET</span> <span class="route">/api/notes</span></div>
             <span style="color:#94a3b8">Notes Management</span>
           </div>
@@ -71,10 +80,30 @@ app.get("/", (_req, res) => {
             <div><span class="method get">GET</span> <span class="route">/api/tasks</span></div>
             <span style="color:#94a3b8">Tasks & Deadlines</span>
           </div>
+          <div class="endpoint">
+            <div><span class="method get">GET</span> <span class="route">/api/materials</span></div>
+            <span style="color:#94a3b8">Study Materials & PDFs</span>
+          </div>
+          <div class="endpoint">
+            <div><span class="method get">GET</span> <span class="route">/api/quizzes</span></div>
+            <span style="color:#94a3b8">Quizzes Management</span>
+          </div>
+          <div class="endpoint">
+            <div><span class="method get">GET</span> <span class="route">/api/flashcards</span></div>
+            <span style="color:#94a3b8">Flashcards Management</span>
+          </div>
+          <div class="endpoint">
+            <div><span class="method post">POST</span> <span class="route">/api/ai-summarizer/*</span></div>
+            <span style="color:#94a3b8">AI Summarizer (Text/Note/Material)</span>
+          </div>
+          <div class="endpoint">
+            <div><span class="method post">POST</span> <span class="route">/api/study-assistant/ask</span></div>
+            <span style="color:#94a3b8">AI Study Assistant Q&A</span>
+          </div>
         </div>
 
         <p style="font-size: 13px; color: #64748b;">
-          💡 Frontend UI dekhne ke liye dusre terminal me <code>npm run dev</code> chalayein aur <code>http://localhost:3000</code> open karein.
+          💡 To view the Frontend UI, run <code>npm run dev</code> in another terminal and open <code>http://localhost:3000</code>.
         </p>
       </div>
     </body>
@@ -91,18 +120,51 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-app.get("/api/auth/me", authMiddleware, (req, res) => {
+app.get("/api/auth/me", authMiddleware, async (req, res) => {
   const authReq = req as import("./middlewares/auth.middleware.js").AuthRequest;
 
-  res.status(200).json({
-    success: true,
-    message: "Authentication successful",
-    userId: authReq.userId,
-  });
+  try {
+    const user = authReq.userId
+      ? await prisma.user.findUnique({
+          where: { id: authReq.userId },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        })
+      : null;
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Authentication successful",
+      userId: user.id,
+      user,
+    });
+  } catch (error) {
+    console.error("Auth /me error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch authenticated user details",
+    });
+  }
 });
 
 app.use("/api/notes", notesRoutes);
 app.use("/api/tasks", tasksRoutes);
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/materials", materialsRoutes);
+app.use("/api/quizzes", quizzesRoutes);
+app.use("/api/flashcards", flashcardsRoutes);
+app.use("/api/ai-summarizer", aiSummarizerRoutes);
+app.use("/api/study-assistant", studyAssistantRoutes);
 export default app;

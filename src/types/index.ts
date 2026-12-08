@@ -48,9 +48,14 @@ export interface StudyMaterial {
   textSnippet: string;
   fullText: string;
   pageCount?: number;
+  pages?: { num: number; text: string }[];
   tags: string[];
   isAnalyzed?: boolean;
   contentHash?: string;
+  isVisualOnly?: boolean;
+  needsVisionOcr?: boolean;
+  fileUrl?: string;
+  s3Key?: string;
 }
 
 export interface QuizQuestion {
@@ -113,6 +118,20 @@ export interface ChatSource {
   title: string;
   type: 'pdf' | 'note';
   snippet: string;
+  pageNumber?: number;
+}
+
+export interface DocumentChunk {
+  id: string;
+  userId: string;
+  documentId: string;
+  documentTitle: string;
+  documentType: 'pdf' | 'note';
+  pageNumber?: number;
+  chunkIndex: number;
+  content: string;
+  embedding?: number[];
+  createdAt?: string;
 }
 
 export interface ChatMessage {

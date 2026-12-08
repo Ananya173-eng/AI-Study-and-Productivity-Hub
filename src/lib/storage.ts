@@ -294,85 +294,114 @@ const KEYS = {
   SETTINGS: 'ai_study_hub_settings',
 };
 
+function safeSetItem(key: string, value: string): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch (err) {
+    console.warn(`localStorage write notice for ${key}:`, err);
+    return false;
+  }
+}
+
+function safeParseArray<T>(raw: string | null, fallback: T[]): T[] {
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export const Storage = {
   getUser: (): User => {
     if (typeof window === 'undefined') return DEFAULT_USER;
-    const stored = localStorage.getItem(KEYS.USER);
-    return stored ? JSON.parse(stored) : DEFAULT_USER;
+    try {
+      const stored = localStorage.getItem(KEYS.USER);
+      return stored ? JSON.parse(stored) : DEFAULT_USER;
+    } catch {
+      return DEFAULT_USER;
+    }
   },
   setUser: (user: User) => {
-    if (typeof window === 'undefined') return;
-    localStorage.setItem(KEYS.USER, JSON.stringify(user));
+    safeSetItem(KEYS.USER, JSON.stringify(user));
   },
 
   getNotes: (): Note[] => {
     if (typeof window === 'undefined') return INITIAL_NOTES;
     const stored = localStorage.getItem(KEYS.NOTES);
     if (!stored) {
-      localStorage.setItem(KEYS.NOTES, JSON.stringify(INITIAL_NOTES));
+      safeSetItem(KEYS.NOTES, JSON.stringify(INITIAL_NOTES));
       return INITIAL_NOTES;
     }
-    return JSON.parse(stored);
+    return safeParseArray(stored, INITIAL_NOTES);
   },
   setNotes: (notes: Note[]) => {
-    if (typeof window === 'undefined') return;
-    localStorage.setItem(KEYS.NOTES, JSON.stringify(notes));
+    safeSetItem(KEYS.NOTES, JSON.stringify(notes));
   },
 
   getTasks: (): Task[] => {
     if (typeof window === 'undefined') return INITIAL_TASKS;
     const stored = localStorage.getItem(KEYS.TASKS);
     if (!stored) {
-      localStorage.setItem(KEYS.TASKS, JSON.stringify(INITIAL_TASKS));
+      safeSetItem(KEYS.TASKS, JSON.stringify(INITIAL_TASKS));
       return INITIAL_TASKS;
     }
-    return JSON.parse(stored);
+    return safeParseArray(stored, INITIAL_TASKS);
   },
   setTasks: (tasks: Task[]) => {
-    if (typeof window === 'undefined') return;
-    localStorage.setItem(KEYS.TASKS, JSON.stringify(tasks));
+    safeSetItem(KEYS.TASKS, JSON.stringify(tasks));
   },
 
   getMaterials: (): StudyMaterial[] => {
     if (typeof window === 'undefined') return INITIAL_MATERIALS;
     const stored = localStorage.getItem(KEYS.MATERIALS);
     if (!stored) {
-      localStorage.setItem(KEYS.MATERIALS, JSON.stringify(INITIAL_MATERIALS));
+      safeSetItem(KEYS.MATERIALS, JSON.stringify(INITIAL_MATERIALS));
       return INITIAL_MATERIALS;
     }
-    return JSON.parse(stored);
+    return safeParseArray(stored, INITIAL_MATERIALS);
   },
   setMaterials: (materials: StudyMaterial[]) => {
     if (typeof window === 'undefined') return;
-    localStorage.setItem(KEYS.MATERIALS, JSON.stringify(materials));
+    // Strip redundant per-page array from localStorage cache (parsePagesFromFullText rebuilds it)
+    const compact = materials.map(({ pages: _pages, ...rest }) => rest);
+    if (safeSetItem(KEYS.MATERIALS, JSON.stringify(compact))) return;
+
+    // Fallback if total extracted text exceeds ~5MB localStorage quota: cache metadata + truncated text
+    const trimmed = compact.map((m) => ({
+      ...m,
+      fullText: m.fullText && m.fullText.length > 25000 ? m.fullText.slice(0, 25000) : m.fullText,
+    }));
+    safeSetItem(KEYS.MATERIALS, JSON.stringify(trimmed));
   },
 
   getQuizzes: (): Quiz[] => {
     if (typeof window === 'undefined') return INITIAL_QUIZZES;
     const stored = localStorage.getItem(KEYS.QUIZZES);
     if (!stored) {
-      localStorage.setItem(KEYS.QUIZZES, JSON.stringify(INITIAL_QUIZZES));
+      safeSetItem(KEYS.QUIZZES, JSON.stringify(INITIAL_QUIZZES));
       return INITIAL_QUIZZES;
     }
-    return JSON.parse(stored);
+    return safeParseArray(stored, INITIAL_QUIZZES);
   },
   setQuizzes: (quizzes: Quiz[]) => {
-    if (typeof window === 'undefined') return;
-    localStorage.setItem(KEYS.QUIZZES, JSON.stringify(quizzes));
+    safeSetItem(KEYS.QUIZZES, JSON.stringify(quizzes));
   },
 
   getFlashcards: (): FlashcardDeck[] => {
     if (typeof window === 'undefined') return INITIAL_FLASHCARD_DECKS;
     const stored = localStorage.getItem(KEYS.FLASHCARDS);
     if (!stored) {
-      localStorage.setItem(KEYS.FLASHCARDS, JSON.stringify(INITIAL_FLASHCARD_DECKS));
+      safeSetItem(KEYS.FLASHCARDS, JSON.stringify(INITIAL_FLASHCARD_DECKS));
       return INITIAL_FLASHCARD_DECKS;
     }
-    return JSON.parse(stored);
+    return safeParseArray(stored, INITIAL_FLASHCARD_DECKS);
   },
   setFlashcards: (decks: FlashcardDeck[]) => {
-    if (typeof window === 'undefined') return;
-    localStorage.setItem(KEYS.FLASHCARDS, JSON.stringify(decks));
+    safeSetItem(KEYS.FLASHCARDS, JSON.stringify(decks));
   },
 
   getApiKey: (): string => {
@@ -380,18 +409,17 @@ export const Storage = {
     return localStorage.getItem(KEYS.API_KEY) || '';
   },
   setApiKey: (key: string) => {
-    if (typeof window === 'undefined') return;
-    localStorage.setItem(KEYS.API_KEY, key);
+    safeSetItem(KEYS.API_KEY, key);
   },
 
   // Reset to initial demo state
   resetToDemo: () => {
     if (typeof window === 'undefined') return;
-    localStorage.setItem(KEYS.USER, JSON.stringify(DEFAULT_USER));
-    localStorage.setItem(KEYS.NOTES, JSON.stringify(INITIAL_NOTES));
-    localStorage.setItem(KEYS.TASKS, JSON.stringify(INITIAL_TASKS));
-    localStorage.setItem(KEYS.MATERIALS, JSON.stringify(INITIAL_MATERIALS));
-    localStorage.setItem(KEYS.QUIZZES, JSON.stringify(INITIAL_QUIZZES));
-    localStorage.setItem(KEYS.FLASHCARDS, JSON.stringify(INITIAL_FLASHCARD_DECKS));
+    safeSetItem(KEYS.USER, JSON.stringify(DEFAULT_USER));
+    safeSetItem(KEYS.NOTES, JSON.stringify(INITIAL_NOTES));
+    safeSetItem(KEYS.TASKS, JSON.stringify(INITIAL_TASKS));
+    safeSetItem(KEYS.MATERIALS, JSON.stringify(INITIAL_MATERIALS));
+    safeSetItem(KEYS.QUIZZES, JSON.stringify(INITIAL_QUIZZES));
+    safeSetItem(KEYS.FLASHCARDS, JSON.stringify(INITIAL_FLASHCARD_DECKS));
   }
 };

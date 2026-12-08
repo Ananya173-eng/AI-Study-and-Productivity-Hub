@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   ViewType,
   Note,
@@ -12,7 +13,7 @@ import {
   ToastAlert,
 } from '@/types';
 import { Storage, DEFAULT_USER } from '@/lib/storage';
-import { apiClient } from '@/lib/api-client';
+import { apiClient, authStorage } from '@/lib/api-client';
 import { VSCodeExplorer } from '@/components/Sidebar/VSCodeExplorer';
 import { DashboardView } from '@/components/Dashboard/DashboardView';
 import { NotesView } from '@/components/Notes/NotesView';
@@ -44,6 +45,7 @@ import {
 } from 'lucide-react';
 
 export default function Home() {
+  const router = useRouter();
   // Mode state: 'app' (Direct interactive study workspace) or 'landing' (showcase interface)
   const [mode, setMode] = useState<'app' | 'landing'>('app');
 
@@ -74,57 +76,75 @@ export default function Home() {
 
   // Eye-care theme modes: 'calm' (balanced eye-care slate), 'soft' (softer paper tone), 'dark' (midnight)
   const [themeMode, setThemeMode] = useState<'calm' | 'soft' | 'dark'>('calm');
+  const [backendConnected, setBackendConnected] = useState<boolean | null>(null);
 
-  // Fetch user session and user-specific data from PostgreSQL backend / Next.js API
+  // Fetch user session and user-specific data from Express Backend API (study-hub-backend)
   const refreshUserData = async () => {
     try {
+      await apiClient.getHealth();
+      setBackendConnected(true);
+    } catch {
+      setBackendConnected(false);
+    }
+
+    const token = authStorage.getToken();
+    if (!token) {
+      setUser(Storage.getUser());
+      setNotes(Storage.getNotes());
+      setTasks(Storage.getTasks());
+      setMaterials(Storage.getMaterials());
+      setQuizzes(Storage.getQuizzes());
+      setFlashcards(Storage.getFlashcards());
+      return;
+    }
+
+    try {
       const currentUser = await apiClient.getCurrentUser();
-      if (currentUser) {
-        setUser(currentUser);
-        Storage.setUser(currentUser);
+      if (!currentUser) {
+        setUser(Storage.getUser());
+        setNotes(Storage.getNotes());
+        setTasks(Storage.getTasks());
+        setMaterials(Storage.getMaterials());
+        setQuizzes(Storage.getQuizzes());
+        setFlashcards(Storage.getFlashcards());
+        return;
       }
 
-      const [notesRes, tasksRes, materialsRes, quizzesRes, decksRes] = await Promise.allSettled([
-        apiClient.getNotes(),
-        apiClient.getTasks(),
-        apiClient.getMaterials(),
-        apiClient.getQuizzes(),
-        apiClient.getFlashcards(),
-      ]);
+      setUser(currentUser);
+      Storage.setUser(currentUser);
 
-      if (notesRes.status === 'fulfilled' && notesRes.value.length > 0) {
+      const [notesRes, tasksRes, materialsRes, quizzesRes, decksRes] =
+        await Promise.allSettled([
+          apiClient.getNotes(),
+          apiClient.getTasks(),
+          apiClient.getMaterials(),
+          apiClient.getQuizzes(),
+          apiClient.getFlashcards(),
+        ]);
+
+      if (notesRes.status === 'fulfilled') {
         setNotes(notesRes.value);
         Storage.setNotes(notesRes.value);
-      } else {
-        setNotes(Storage.getNotes());
       }
 
-      if (tasksRes.status === 'fulfilled' && tasksRes.value.length > 0) {
+      if (tasksRes.status === 'fulfilled') {
         setTasks(tasksRes.value);
         Storage.setTasks(tasksRes.value);
-      } else {
-        setTasks(Storage.getTasks());
       }
 
-      if (materialsRes.status === 'fulfilled' && materialsRes.value.length > 0) {
+      if (materialsRes.status === 'fulfilled') {
         setMaterials(materialsRes.value);
         Storage.setMaterials(materialsRes.value);
-      } else {
-        setMaterials(Storage.getMaterials());
       }
 
-      if (quizzesRes.status === 'fulfilled' && quizzesRes.value.length > 0) {
+      if (quizzesRes.status === 'fulfilled') {
         setQuizzes(quizzesRes.value);
         Storage.setQuizzes(quizzesRes.value);
-      } else {
-        setQuizzes(Storage.getQuizzes());
       }
 
-      if (decksRes.status === 'fulfilled' && decksRes.value.length > 0) {
+      if (decksRes.status === 'fulfilled') {
         setFlashcards(decksRes.value);
         Storage.setFlashcards(decksRes.value);
-      } else {
-        setFlashcards(Storage.getFlashcards());
       }
     } catch {
       // Fallback gracefully to local storage
@@ -146,11 +166,13 @@ export default function Home() {
     setQuizzes(Storage.getQuizzes());
     setFlashcards(Storage.getFlashcards());
 
-    // Fetch live isolated user data from PostgreSQL backend
+    // Fetch live isolated user data from PostgreSQL / local resilient store
     refreshUserData();
 
     if (typeof window !== 'undefined') {
-      if (window.location.hash === '#app' || window.location.search.includes('view=app')) {
+      if (window.location.search.includes('view=landing')) {
+        setMode('landing');
+      } else if (window.location.hash === '#app' || window.location.search.includes('view=app')) {
         setMode('app');
       }
     }
@@ -211,34 +233,43 @@ export default function Home() {
     };
     setUser(guestUser);
     Storage.setUser(guestUser);
-    addToast('info', 'Signed Out', 'You have been signed out from your workspace.');
-    refreshUserData();
+    setIsAuthOpen(false);
+    router.push('/auth?signedOut=1');
   };
 
   // Notes Actions
   const handleSaveNote = async (note: Note) => {
-    const exists = notes.some((n) => n.id === note.id);
-    let updated: Note[];
-    if (exists) {
-      updated = notes.map((n) => (n.id === note.id ? note : n));
-    } else {
-      updated = [note, ...notes];
-    }
-    setNotes(updated);
-    Storage.setNotes(updated);
+    setNotes((prev) => {
+      const exists = prev.some((n) => n.id === note.id);
+      const updated = exists ? prev.map((n) => (n.id === note.id ? note : n)) : [note, ...prev];
+      Storage.setNotes(updated);
+      return updated;
+    });
 
-    // Save to PostgreSQL via API
+    if (!authStorage.getToken()) return;
+
     try {
-      await apiClient.saveNote(note);
+      const saved = await apiClient.saveNote(note);
+      if (saved && saved.id !== note.id) {
+        setNotes((prev) => {
+          const updated = prev.map((n) => (n.id === note.id ? saved : n));
+          Storage.setNotes(updated);
+          return updated;
+        });
+      }
     } catch (err) {
       console.warn('Backend note sync notice:', err);
     }
   };
 
   const handleDeleteNote = async (noteId: string) => {
-    const updated = notes.filter((n) => n.id !== noteId);
-    setNotes(updated);
-    Storage.setNotes(updated);
+    setNotes((prev) => {
+      const updated = prev.filter((n) => n.id !== noteId);
+      Storage.setNotes(updated);
+      return updated;
+    });
+
+    if (!authStorage.getToken()) return;
 
     try {
       await apiClient.deleteNote(noteId);
@@ -249,18 +280,24 @@ export default function Home() {
 
   // Tasks Actions
   const handleSaveTask = async (task: Task) => {
-    const exists = tasks.some((t) => t.id === task.id);
-    let updated: Task[];
-    if (exists) {
-      updated = tasks.map((t) => (t.id === task.id ? task : t));
-    } else {
-      updated = [task, ...tasks];
-    }
-    setTasks(updated);
-    Storage.setTasks(updated);
+    setTasks((prev) => {
+      const exists = prev.some((t) => t.id === task.id);
+      const updated = exists ? prev.map((t) => (t.id === task.id ? task : t)) : [task, ...prev];
+      Storage.setTasks(updated);
+      return updated;
+    });
+
+    if (!authStorage.getToken()) return;
 
     try {
-      await apiClient.saveTask(task);
+      const saved = await apiClient.saveTask(task);
+      if (saved && saved.id !== task.id) {
+        setTasks((prev) => {
+          const updated = prev.map((t) => (t.id === task.id ? saved : t));
+          Storage.setTasks(updated);
+          return updated;
+        });
+      }
     } catch (err) {
       console.warn('Backend task sync notice:', err);
     }
@@ -268,24 +305,34 @@ export default function Home() {
 
   const handleToggleTaskStatus = async (taskId: string) => {
     let toggledTask: Task | undefined;
-    const updated = tasks.map((t) => {
-      if (t.id === taskId) {
-        const nextStatus = t.status === 'completed' ? 'todo' : 'completed';
-        toggledTask = {
-          ...t,
-          status: nextStatus as any,
-          completedAt: nextStatus === 'completed' ? new Date().toISOString() : undefined,
-        };
-        return toggledTask;
-      }
-      return t;
+    setTasks((prev) => {
+      const updated = prev.map((t) => {
+        if (t.id === taskId) {
+          const nextStatus = t.status === 'completed' ? 'todo' : 'completed';
+          toggledTask = {
+            ...t,
+            status: nextStatus as any,
+            completedAt: nextStatus === 'completed' ? new Date().toISOString() : undefined,
+          };
+          return toggledTask;
+        }
+        return t;
+      });
+      Storage.setTasks(updated);
+      return updated;
     });
-    setTasks(updated);
-    Storage.setTasks(updated);
 
-    if (toggledTask) {
+    if (toggledTask && authStorage.getToken()) {
       try {
-        await apiClient.saveTask(toggledTask);
+        const saved = await apiClient.saveTask(toggledTask);
+        if (saved && saved.id !== toggledTask.id) {
+          const oldId = toggledTask.id;
+          setTasks((prev) => {
+            const updated = prev.map((t) => (t.id === oldId ? saved : t));
+            Storage.setTasks(updated);
+            return updated;
+          });
+        }
       } catch (err) {
         console.warn('Backend task status update notice:', err);
       }
@@ -293,9 +340,13 @@ export default function Home() {
   };
 
   const handleDeleteTask = async (taskId: string) => {
-    const updated = tasks.filter((t) => t.id !== taskId);
-    setTasks(updated);
-    Storage.setTasks(updated);
+    setTasks((prev) => {
+      const updated = prev.filter((t) => t.id !== taskId);
+      Storage.setTasks(updated);
+      return updated;
+    });
+
+    if (!authStorage.getToken()) return;
 
     try {
       await apiClient.deleteTask(taskId);
@@ -305,12 +356,22 @@ export default function Home() {
   };
 
   const handleAddTasksBatch = async (newTasks: Task[]) => {
-    const updated = [...newTasks, ...tasks];
-    setTasks(updated);
-    Storage.setTasks(updated);
+    setTasks((prev) => {
+      const updated = [...newTasks, ...prev];
+      Storage.setTasks(updated);
+      return updated;
+    });
+
+    if (!authStorage.getToken()) return;
 
     try {
-      await apiClient.saveTasksBatch(newTasks);
+      const savedTasks = await apiClient.saveTasksBatch(newTasks);
+      setTasks((prev) => {
+        const idMap = new Map(newTasks.map((orig, idx) => [orig.id, savedTasks[idx] || orig]));
+        const updated = prev.map((t) => idMap.get(t.id) || t);
+        Storage.setTasks(updated);
+        return updated;
+      });
     } catch (err) {
       console.warn('Backend batch tasks sync notice:', err);
     }
@@ -318,9 +379,16 @@ export default function Home() {
 
   // Study Materials Actions
   const handleAddMaterial = async (material: StudyMaterial) => {
-    const updated = [material, ...materials];
-    setMaterials(updated);
-    Storage.setMaterials(updated);
+    setMaterials((prev) => {
+      const exists = prev.some((m) => m.id === material.id);
+      const updated = exists
+        ? prev.map((m) => (m.id === material.id ? material : m))
+        : [material, ...prev];
+      Storage.setMaterials(updated);
+      return updated;
+    });
+
+    if (!authStorage.getToken()) return;
 
     try {
       await apiClient.saveMaterial(material);
@@ -330,9 +398,13 @@ export default function Home() {
   };
 
   const handleDeleteMaterial = async (matId: string) => {
-    const updated = materials.filter((m) => m.id !== matId);
-    setMaterials(updated);
-    Storage.setMaterials(updated);
+    setMaterials((prev) => {
+      const updated = prev.filter((m) => m.id !== matId);
+      Storage.setMaterials(updated);
+      return updated;
+    });
+
+    if (!authStorage.getToken()) return;
 
     try {
       await apiClient.deleteMaterial(matId);
@@ -342,9 +414,16 @@ export default function Home() {
   };
 
   const handleUpdateMaterial = async (updatedMaterial: StudyMaterial) => {
-    const updated = materials.map((m) => (m.id === updatedMaterial.id ? updatedMaterial : m));
-    setMaterials(updated);
-    Storage.setMaterials(updated);
+    setMaterials((prev) => {
+      const exists = prev.some((m) => m.id === updatedMaterial.id);
+      const updated = exists
+        ? prev.map((m) => (m.id === updatedMaterial.id ? updatedMaterial : m))
+        : [updatedMaterial, ...prev];
+      Storage.setMaterials(updated);
+      return updated;
+    });
+
+    if (!authStorage.getToken()) return;
 
     try {
       await apiClient.saveMaterial(updatedMaterial);
@@ -354,27 +433,50 @@ export default function Home() {
   };
 
   // Quizzes & Flashcards
-  const handleSaveQuiz = async (quiz: Quiz) => {
-    const exists = quizzes.some((q) => q.id === quiz.id);
-    const updated = exists ? quizzes.map((q) => (q.id === quiz.id ? quiz : q)) : [quiz, ...quizzes];
-    setQuizzes(updated);
-    Storage.setQuizzes(updated);
+  const handleSaveQuiz = async (quiz: Quiz, materialId?: string | null) => {
+    setQuizzes((prev) => {
+      const exists = prev.some((q) => q.id === quiz.id);
+      const updated = exists ? prev.map((q) => (q.id === quiz.id ? quiz : q)) : [quiz, ...prev];
+      Storage.setQuizzes(updated);
+      return updated;
+    });
+
+    if (!authStorage.getToken()) return;
 
     try {
-      await apiClient.saveQuiz(quiz);
+      const saved = await apiClient.saveQuiz(quiz, materialId);
+      if (saved && saved.id !== quiz.id) {
+        setQuizzes((prev) => {
+          const updated = prev.map((q) => (q.id === quiz.id ? saved : q));
+          Storage.setQuizzes(updated);
+          return updated;
+        });
+      }
     } catch (err) {
       console.warn('Backend quiz sync notice:', err);
     }
   };
 
-  const handleSaveDeck = async (deck: FlashcardDeck) => {
-    const exists = flashcards.some((d) => d.id === deck.id);
-    const updated = exists ? flashcards.map((d) => (d.id === deck.id ? deck : d)) : [deck, ...flashcards];
-    setFlashcards(updated);
-    Storage.setFlashcards(updated);
+  const handleSaveDeck = async (
+    deck: FlashcardDeck,
+    refs?: { noteId?: string; materialId?: string }
+  ) => {
+    setFlashcards((prev) => {
+      const exists = prev.some((d) => d.id === deck.id);
+      const updated = exists ? prev.map((d) => (d.id === deck.id ? deck : d)) : [deck, ...prev];
+      Storage.setFlashcards(updated);
+      return updated;
+    });
+
+    if (!authStorage.getToken()) return;
 
     try {
-      await apiClient.saveFlashcards(deck);
+      const savedDeck = await apiClient.saveFlashcards(deck, refs);
+      setFlashcards((prev) => {
+        const updated = prev.map((d) => (d.id === deck.id ? savedDeck : d));
+        Storage.setFlashcards(updated);
+        return updated;
+      });
     } catch (err) {
       console.warn('Backend flashcards sync notice:', err);
     }
@@ -532,6 +634,29 @@ export default function Home() {
 
           {/* Right Header Controls */}
           <div className="flex items-center gap-2.5 shrink-0">
+            {/* Backend Connection Indicator */}
+            {backendConnected !== null && (
+              <div
+                title={
+                  backendConnected
+                    ? 'Connected to Express Backend API'
+                    : 'Backend server offline — using local browser storage'
+                }
+                className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                  backendConnected
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+                    : 'bg-amber-500/10 border-amber-500/25 text-amber-300'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    backendConnected ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                />
+                <span>{backendConnected ? 'API Connected' : 'Local Mode'}</span>
+              </div>
+            )}
+
             {/* Streak Pill */}
             <div className="hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-300 text-xs font-semibold shadow-sm">
               <Flame className="w-3.5 h-3.5 text-amber-400" />
@@ -560,14 +685,25 @@ export default function Home() {
                 <span className="hidden sm:inline font-semibold">{user.name.split(' ')[0]}</span>
               </button>
 
-              <button
-                onClick={handleSignOut}
-                title="Sign Out of Workspace"
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-red-500/10 hover:bg-red-500/20 text-red-300 hover:text-red-200 border border-red-500/20 text-xs font-semibold transition-all shadow-sm"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Sign Out</span>
-              </button>
+              {user.id !== 'guest_student' ? (
+                <button
+                  onClick={handleSignOut}
+                  title="Sign Out of Workspace"
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-red-500/10 hover:bg-red-500/20 text-red-300 hover:text-red-200 border border-red-500/20 text-xs font-semibold transition-all shadow-sm"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Sign Out</span>
+                </button>
+              ) : (
+                <button
+                  onClick={() => router.push('/auth')}
+                  title="Sign In or Register Student Account"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-200 hover:text-white border border-indigo-500/30 text-xs font-semibold transition-all shadow-sm"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-fuchsia-400" />
+                  <span className="hidden sm:inline">Sign In / Register</span>
+                </button>
+              )}
             </div>
           </div>
         </header>
@@ -668,12 +804,14 @@ export default function Home() {
             <AIStudyAssistant
               materials={materials}
               notes={notes}
+              initialDocumentTitle={aiInitialTitle}
               onNotify={addToast}
             />
           )}
 
           {currentView === 'ai-planner' && (
             <AITaskPlanner
+              existingTasks={tasks}
               onAddTasks={handleAddTasksBatch}
               onSelectView={setCurrentView}
               onNotify={addToast}

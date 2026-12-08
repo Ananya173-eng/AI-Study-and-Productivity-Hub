@@ -14,15 +14,19 @@ import {
   Loader2,
   Check,
   Award,
+  Pencil,
+  X,
 } from 'lucide-react';
 
 interface AITaskPlannerProps {
+  existingTasks?: Task[];
   onAddTasks: (newTasks: Task[]) => void;
   onSelectView: (view: ViewType) => void;
   onNotify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message: string) => void;
 }
 
 export const AITaskPlanner: React.FC<AITaskPlannerProps> = ({
+  existingTasks = [],
   onAddTasks,
   onSelectView,
   onNotify,
@@ -35,6 +39,7 @@ export const AITaskPlanner: React.FC<AITaskPlannerProps> = ({
   const [planOverview, setPlanOverview] = useState<string>('');
   const [plannedTasks, setPlannedTasks] = useState<PlannedTask[]>([]);
   const [isImported, setIsImported] = useState(false);
+  const [editingTask, setEditingTask] = useState<PlannedTask | null>(null);
 
   // Suggested goals
   const sampleGoals = [
@@ -80,6 +85,12 @@ export const AITaskPlanner: React.FC<AITaskPlannerProps> = ({
     );
   };
 
+  const handleSaveEditedTask = (updated: PlannedTask) => {
+    setPlannedTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+    setEditingTask(null);
+    onNotify('info', 'Task Updated', `Updated "${updated.title}".`);
+  };
+
   const handleImportSelectedToTracker = () => {
     const selected = plannedTasks.filter((t) => t.selected !== false);
     if (selected.length === 0) {
@@ -87,7 +98,16 @@ export const AITaskPlanner: React.FC<AITaskPlannerProps> = ({
       return;
     }
 
-    const realTasks: Task[] = selected.map((t) => ({
+    // Check for duplicate tasks by title
+    const existingTitles = new Set(existingTasks.map((t) => t.title.toLowerCase().trim()));
+    const nonDuplicates = selected.filter((t) => !existingTitles.has(t.title.toLowerCase().trim()));
+
+    if (nonDuplicates.length === 0) {
+      onNotify('warning', 'Duplicate Tasks', 'All selected tasks already exist in your Task Tracker.');
+      return;
+    }
+
+    const realTasks: Task[] = nonDuplicates.map((t) => ({
       id: `task_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
       userId: 'user_default',
       title: t.title,
@@ -101,11 +121,11 @@ export const AITaskPlanner: React.FC<AITaskPlannerProps> = ({
 
     onAddTasks(realTasks);
     setIsImported(true);
-    onNotify(
-      'success',
-      'Tasks Imported!',
-      `Successfully added ${realTasks.length} tasks to your Task Tracker with deadlines.`
-    );
+    const skipped = selected.length - nonDuplicates.length;
+    const msg = skipped > 0
+      ? `Added ${realTasks.length} milestones (${skipped} duplicate tasks skipped).`
+      : `Successfully added ${realTasks.length} tasks to your Task Tracker with deadlines.`;
+    onNotify('success', 'Tasks Imported!', msg);
   };
 
   const selectedCount = plannedTasks.filter((t) => t.selected !== false).length;
@@ -314,9 +334,22 @@ export const AITaskPlanner: React.FC<AITaskPlannerProps> = ({
                                 <h4 className="text-xs font-bold text-white truncate">
                                   Phase {idx + 1}: {task.title}
                                 </h4>
-                                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">
-                                  ~{task.estimatedHours} hrs
-                                </span>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setEditingTask({ ...task });
+                                    }}
+                                    className="p-1 rounded text-gray-400 hover:text-white hover:bg-slate-800 transition-colors"
+                                    title="Edit task milestone"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">
+                                    ~{task.estimatedHours} hrs
+                                  </span>
+                                </div>
                               </div>
 
                               <p className="text-[11px] text-gray-400 leading-relaxed">
@@ -370,6 +403,100 @@ export const AITaskPlanner: React.FC<AITaskPlannerProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Edit Milestone Task Modal */}
+      {editingTask && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
+          <div className="relative w-full max-w-lg bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl p-6 text-gray-100 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <Pencil className="w-4 h-4 text-indigo-400" />
+                Edit Milestone Task
+              </h3>
+              <button
+                onClick={() => setEditingTask(null)}
+                className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-[11px] font-semibold text-gray-400 uppercase mb-1">Task Title</label>
+                <input
+                  type="text"
+                  value={editingTask.title}
+                  onChange={(e) => setEditingTask({ ...editingTask, title: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-950/80 border border-slate-800 rounded-lg text-white focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-gray-400 uppercase mb-1">Description</label>
+                <textarea
+                  rows={3}
+                  value={editingTask.description}
+                  onChange={(e) => setEditingTask({ ...editingTask, description: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-950/80 border border-slate-800 rounded-lg text-white focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-gray-400 uppercase mb-1">Priority</label>
+                  <select
+                    value={editingTask.priority}
+                    onChange={(e) => setEditingTask({ ...editingTask, priority: e.target.value as any })}
+                    className="w-full px-3 py-2 bg-slate-950/80 border border-slate-800 rounded-lg text-white focus:outline-none focus:border-indigo-500"
+                  >
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-gray-400 uppercase mb-1">Est. Hours</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0.5"
+                    value={editingTask.estimatedHours}
+                    onChange={(e) => setEditingTask({ ...editingTask, estimatedHours: Number(e.target.value) || 1 })}
+                    className="w-full px-3 py-2 bg-slate-950/80 border border-slate-800 rounded-lg text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-gray-400 uppercase mb-1">Deadline Date</label>
+                  <input
+                    type="datetime-local"
+                    value={editingTask.suggestedDeadline ? editingTask.suggestedDeadline.slice(0, 16) : ''}
+                    onChange={(e) => setEditingTask({ ...editingTask, suggestedDeadline: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-950/80 border border-slate-800 rounded-lg text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+              <button
+                onClick={() => setEditingTask(null)}
+                className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-gray-300"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => handleSaveEditedTask(editingTask)}
+                className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white"
+              >
+                Save Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

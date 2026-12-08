@@ -703,7 +703,7 @@ export function AIStudyHubLanding({ onOpenApp, onOpenAuth }: AIStudyHubLandingPr
               About AI Study Hub & How It Works
             </h2>
             <p className="text-slate-400 text-base md:text-lg max-w-2xl mx-auto leading-relaxed">
-              Discover how our Google Gemini-driven cognitive engine transforms complex study materials into active retention, structured notes, and productive daily execution.
+              Discover how our Groq LPU-accelerated cognitive engine transforms complex study materials into active retention, structured notes, and productive daily execution.
             </p>
           </div>
 
@@ -741,14 +741,14 @@ export function AIStudyHubLanding({ onOpenApp, onOpenAuth }: AIStudyHubLandingPr
                   </div>
                   <h3 className="text-lg font-bold text-white mb-2 flex items-center gap-2">
                     <Cpu className="w-4 h-4 text-purple-400" />
-                    <span>Gemini AI Synthesis</span>
+                    <span>Groq AI Synthesis</span>
                   </h3>
                   <p className="text-slate-400 text-xs leading-relaxed">
-                    Our server-side Gemini 3.8 Flash pipeline analyzes your content semantically. It breaks complex topics down into key takeaways, creates active-recall quiz cards, and builds milestone roadmaps.
+                    Our server-side Groq LPU pipeline analyzes your content semantically. It breaks complex topics down into key takeaways, creates active-recall quiz cards, and builds milestone roadmaps.
                   </p>
                 </div>
                 <div className="mt-4 pt-3 border-t border-slate-800/80 text-[11px] text-purple-400 font-mono">
-                  gemini-3.8-flash • Enterprise Fallback
+                  Groq LPU • Multi-Model Failover
                 </div>
               </div>
 
@@ -773,7 +773,7 @@ export function AIStudyHubLanding({ onOpenApp, onOpenAuth }: AIStudyHubLandingPr
             </div>
           </div>
 
-          {/* Part 2: How Google Gemini API is Integrated & Why It Matters */}
+          {/* Part 2: How Groq API is Integrated & Why It Matters */}
           <div className="mb-16 bg-gradient-to-br from-slate-900/90 via-slate-900/70 to-indigo-950/30 rounded-2xl border border-indigo-500/20 p-8 md:p-10">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-slate-800">
               <div>
@@ -781,16 +781,16 @@ export function AIStudyHubLanding({ onOpenApp, onOpenAuth }: AIStudyHubLandingPr
                   Core AI Infrastructure
                 </span>
                 <h3 className="text-2xl font-bold text-white">
-                  Powered by Google Gemini Intelligence
+                  Powered by Groq High-Speed Intelligence
                 </h3>
               </div>
               <div className="flex items-center gap-3">
                 <span className="px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  API Active & Verified
+                  Groq LPU Active
                 </span>
                 <span className="px-3 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-300 text-xs font-mono">
-                  gemini-3.8-flash
+                  Groq SDK
                 </span>
               </div>
             </div>
@@ -803,7 +803,7 @@ export function AIStudyHubLanding({ onOpenApp, onOpenAuth }: AIStudyHubLandingPr
                 <div>
                   <h4 className="text-base font-bold text-white mb-1">Secure Server-Side Route</h4>
                   <p className="text-slate-400 text-xs leading-relaxed">
-                    Your Gemini API key is safeguarded exclusively within backend environment variables (<code className="text-indigo-300 bg-indigo-950/40 px-1 py-0.5 rounded text-[11px]">/api/ai</code>), preventing public browser exposure and keeping your academic queries completely confidential.
+                    Your Groq API key is safeguarded exclusively within backend environment variables (<code className="text-indigo-300 bg-indigo-950/40 px-1 py-0.5 rounded text-[11px]">/api/ai</code>), preventing public browser exposure and keeping your academic queries completely confidential.
                   </p>
                 </div>
               </div>
@@ -815,7 +815,7 @@ export function AIStudyHubLanding({ onOpenApp, onOpenAuth }: AIStudyHubLandingPr
                 <div>
                   <h4 className="text-base font-bold text-white mb-1">Fail-Safe Multi-Tier Recovery</h4>
                   <p className="text-slate-400 text-xs leading-relaxed">
-                    If Google Gemini encounters network throttling or quota boundaries (HTTP 429), our adaptive dispatcher gracefully falls back to secondary model tiers and local academic heuristic synthesizers. Your revision session never crashes.
+                    If Groq encounters network throttling or quota boundaries (HTTP 429), our adaptive dispatcher gracefully falls back to secondary model tiers and local academic heuristic synthesizers. Your revision session never crashes.
                   </p>
                 </div>
               </div>
@@ -827,7 +827,7 @@ export function AIStudyHubLanding({ onOpenApp, onOpenAuth }: AIStudyHubLandingPr
                 <div>
                   <h4 className="text-base font-bold text-white mb-1">Deep Academic Reasoning</h4>
                   <p className="text-slate-400 text-xs leading-relaxed">
-                    Unlike generic chat models, our prompts configure Gemini to act as an expert Socratic tutor—evaluating syllabus context, highlighting conceptual traps, and generating rigorous multiple-choice assessments.
+                    Configured as an expert Socratic tutor—evaluating syllabus context, highlighting conceptual traps, and generating rigorous multiple-choice assessments and spaced flashcard recall.
                   </p>
                 </div>
               </div>

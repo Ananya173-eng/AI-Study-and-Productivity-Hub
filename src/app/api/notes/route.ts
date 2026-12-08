@@ -44,6 +44,15 @@ export async function POST(req: NextRequest) {
     };
 
     const saved = await dbService.saveNote(userId, noteToSave);
+
+    // Index study note in vector store for RAG
+    try {
+      const { vectorStore } = await import('@/lib/rag/vector-store');
+      await vectorStore.indexNoteDocument(userId, saved.id, saved.title, saved.content);
+    } catch (vecErr) {
+      console.warn('Vector indexing note notice:', vecErr);
+    }
+
     return NextResponse.json({ success: true, note: saved }, { status: 201 });
   } catch (err: any) {
     console.error('Error saving note:', err);

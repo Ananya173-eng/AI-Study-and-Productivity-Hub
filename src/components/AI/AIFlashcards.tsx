@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { FlashcardDeck, Flashcard, Note, StudyMaterial } from '@/types';
 import { AIEngine } from '@/lib/ai-engine';
 import {
@@ -25,7 +25,10 @@ interface AIFlashcardsProps {
   materials: StudyMaterial[];
   notes: Note[];
   decks: FlashcardDeck[];
-  onSaveDeck: (deck: FlashcardDeck) => void;
+  onSaveDeck: (
+    deck: FlashcardDeck,
+    refs?: { noteId?: string; materialId?: string }
+  ) => void;
   onNotify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message: string) => void;
 }
 
@@ -46,6 +49,20 @@ export const AIFlashcards: React.FC<AIFlashcardsProps> = ({
   const [currentCardIndex, setCurrentCardIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
   const [masteredIds, setMasteredIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (sourceType === 'material' && materials.length > 0 && !materials.some((m) => m.id === selectedId)) {
+      setSelectedId(materials[0].id);
+    } else if (sourceType === 'note' && notes.length > 0 && !notes.some((n) => n.id === selectedId)) {
+      setSelectedId(notes[0].id);
+    }
+  }, [materials, notes, sourceType, selectedId]);
+
+  useEffect(() => {
+    if (!activeDeck && decks.length > 0) {
+      setActiveDeck(decks[0]);
+    }
+  }, [decks, activeDeck]);
 
   const selectedSource =
     sourceType === 'material'
@@ -79,7 +96,12 @@ export const AIFlashcards: React.FC<AIFlashcardsProps> = ({
         createdAt: new Date().toISOString(),
       };
 
-      onSaveDeck(newDeck);
+      onSaveDeck(
+        newDeck,
+        sourceType === 'material'
+          ? { materialId: selectedSource.id }
+          : { noteId: selectedSource.id }
+      );
       setActiveDeck(newDeck);
       setCurrentCardIndex(0);
       setIsFlipped(false);

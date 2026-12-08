@@ -3,6 +3,8 @@
 import React, { useState } from 'react';
 import { Note, StudyMaterial } from '@/types';
 import { AIEngine } from '@/lib/ai-engine';
+import { apiClient, authStorage } from '@/lib/api-client';
+import { formatToNormalNotes } from '@/lib/normal-format';
 import {
   Sparkles,
   BookOpen,
@@ -47,6 +49,14 @@ export const AISummarizer: React.FC<AISummarizerProps> = ({
   const [summaryResult, setSummaryResult] = useState<string>('');
   const [hasCopied, setHasCopied] = useState(false);
 
+  React.useEffect(() => {
+    if (selectedSourceType === 'material' && materials.length > 0 && !materials.some((m) => m.id === selectedId)) {
+      setSelectedId(materials[0].id);
+    } else if (selectedSourceType === 'note' && notes.length > 0 && !notes.some((n) => n.id === selectedId)) {
+      setSelectedId(notes[0].id);
+    }
+  }, [materials, notes, selectedSourceType, selectedId]);
+
   // Determine current active content
   let activeTitle = customTitle;
   let activeContent = customText;
@@ -75,14 +85,38 @@ export const AISummarizer: React.FC<AISummarizerProps> = ({
     setSummaryResult('');
 
     try {
-      const summary = await AIEngine.summarize({
-        title: activeTitle,
-        content: activeContent,
-        style,
-        depth,
-      });
+      let summary = '';
 
-      setSummaryResult(summary);
+      if (authStorage.getToken()) {
+        try {
+          let backendRes;
+          if (selectedSourceType === 'material' && selectedId && !selectedId.startsWith('mat_')) {
+            backendRes = await apiClient.summarizeMaterial(selectedId, depth);
+          } else if (selectedSourceType === 'note' && selectedId && !selectedId.startsWith('note_')) {
+            backendRes = await apiClient.summarizeNote(selectedId, depth);
+          } else {
+            backendRes = await apiClient.summarizeText(activeContent, depth);
+          }
+
+          if (backendRes?.summary && backendRes.provider !== 'placeholder') {
+            summary = backendRes.summary;
+          }
+        } catch (backendErr) {
+          console.warn('Backend summarizer notice, falling back to AI engine:', backendErr);
+        }
+      }
+
+      if (!summary) {
+        summary = await AIEngine.summarize({
+          title: activeTitle,
+          content: activeContent,
+          style,
+          depth,
+        });
+      }
+
+      const normalSummary = formatToNormalNotes(summary);
+      setSummaryResult(normalSummary);
       onNotify('success', 'Summary Generated', `Synthesized ${depth} ${style} summary for "${activeTitle}".`);
     } catch {
       onNotify('error', 'Generation Error', 'Failed to generate summary. Please try again.');
@@ -368,8 +402,8 @@ export const AISummarizer: React.FC<AISummarizerProps> = ({
                     </p>
                   </div>
                 ) : summaryResult ? (
-                  <div className="prose prose-invert max-w-none text-xs text-gray-200 leading-relaxed space-y-3 whitespace-pre-wrap font-sans bg-slate-950/70 p-4 rounded-xl border border-slate-800">
-                    {summaryResult}
+                  <div className="text-xs text-gray-200 leading-relaxed space-y-3 whitespace-pre-wrap font-sans bg-slate-950/70 p-4 rounded-xl border border-slate-800">
+                    {formatToNormalNotes(summaryResult)}
                   </div>
                 ) : (
                   <div className="py-24 text-center space-y-2 text-gray-500">
