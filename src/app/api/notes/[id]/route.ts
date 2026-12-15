@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { dbService } from '@/lib/db-service';
+import { badRequest, parseJsonBody, validateNoteInput } from '@/lib/api-validation';
 
 export const runtime = 'nodejs';
 
@@ -17,7 +18,13 @@ export async function PATCH(
       return NextResponse.json({ error: 'Note ID required' }, { status: 400 });
     }
 
-    const body = await req.json();
+    const parsed = await parseJsonBody(req);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.data;
+
+    const validationError = validateNoteInput(body, true);
+    if (validationError) return badRequest(validationError);
+
     const existing = (await dbService.getNotes(userId)).find((n) => n.id === id);
     if (!existing) {
       return NextResponse.json({ error: 'Note not found' }, { status: 404 });

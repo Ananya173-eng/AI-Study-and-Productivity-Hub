@@ -1,6 +1,7 @@
 
 import express from "express";
 import cors from "cors";
+import path from "node:path";
 import prisma from "./config/prisma.js";
 import authRoutes from "./modules/auth/auth.routes.js";
 import { authMiddleware } from "./middlewares/auth.middleware.js";
@@ -17,6 +18,7 @@ const app = express();
 
 app.use(cors());
 app.use(express.json({ limit: "1mb" }));
+app.use("/uploads", express.static(path.resolve("uploads")));
 
 // Root welcome & API status page
 app.get("/", (_req, res) => {
@@ -167,4 +169,34 @@ app.use("/api/quizzes", quizzesRoutes);
 app.use("/api/flashcards", flashcardsRoutes);
 app.use("/api/ai-summarizer", aiSummarizerRoutes);
 app.use("/api/study-assistant", studyAssistantRoutes);
+
+// 404 handler for unknown routes
+app.use((_req, res) => {
+  return res.status(404).json({
+    success: false,
+    message: "API endpoint not found",
+  });
+});
+
+// Global error handler (malformed JSON, upload limits, unexpected errors)
+app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  if (err?.type === "entity.parse.failed" || err instanceof SyntaxError) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid JSON payload in request body",
+    });
+  }
+  if (err?.code === "LIMIT_FILE_SIZE") {
+    return res.status(413).json({
+      success: false,
+      message: "Uploaded file exceeds the permitted backend size limit",
+    });
+  }
+  console.error("Unhandled Express error:", err);
+  return res.status(err?.status || 500).json({
+    success: false,
+    message: err?.message || "Internal server error",
+  });
+});
+
 export default app;

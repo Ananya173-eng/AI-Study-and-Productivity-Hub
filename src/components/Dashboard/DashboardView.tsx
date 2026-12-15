@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { ViewType, Note, Task, StudyMaterial, User } from '@/types';
+import { formatToNormalNotes } from '@/lib/normal-format';
 import {
   FileText,
   CheckSquare,
@@ -309,7 +310,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       {note.title}
                     </h4>
                     <p className="text-[11px] text-slate-400 mt-1.5 line-clamp-2 leading-relaxed">
-                      {note.content.replace(/[#*`$]/g, '')}
+                      {formatToNormalNotes(note.content)}
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5 mt-3 pt-2.5 border-t border-slate-800/80 text-[10px] text-indigo-400 font-medium">

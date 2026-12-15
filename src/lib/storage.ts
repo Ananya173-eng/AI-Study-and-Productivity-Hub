@@ -1,4 +1,6 @@
 import { Note, Task, StudyMaterial, User, Quiz, FlashcardDeck } from '@/types';
+import { formatToNormalNotes } from './normal-format';
+import { extractRelevantMaterialTags, isGenericOrNoisyTagList } from './material-tags';
 
 export const DEFAULT_USER: User = {
   id: 'user_default',
@@ -15,7 +17,28 @@ export const INITIAL_NOTES: Note[] = [
     id: 'note_1',
     userId: 'user_default',
     title: 'Operating Systems: Concurrency & Semaphores',
-    content: `# Operating Systems: Concurrency & Semaphores\n\n## 1. The Critical Section Problem\nWhen multiple threads execute concurrently and share resources (memory, file handles), race conditions occur without mutual exclusion.\n\n### Requirements for Solution:\n1. **Mutual Exclusion**: If process Pi is executing in its critical section, no other processes can be.\n2. **Progress**: If no process is executing, selection of the next process cannot be postponed indefinitely.\n3. **Bounded Waiting**: There must be a limit on times other processes enter their critical sections before a requesting process is granted access.\n\n## 2. Counting Semaphores vs Mutexes\n- **Mutex**: Binary lock (0 or 1), strict ownership by locking thread.\n- **Semaphore**: Integer counter initialized to resource count. \n  - \`wait() / P()\`: decrements counter, blocks if negative.\n  - \`signal() / V()\`: increments counter, unblocks waiting process.\n\n## Key Takeaway\nAvoid Deadlocks by ensuring: Mutual exclusion, Hold and Wait, No preemption, and Circular wait conditions do not simultaneously occur.`,
+    content: `OPERATING SYSTEMS: CONCURRENCY & SEMAPHORES
+
+1. THE CRITICAL SECTION PROBLEM
+When multiple threads run at the same time (concurrently) and share resources like memory or file handles, race conditions can happen unless mutual exclusion is enforced.
+
+Requirements for a Valid Solution:
+1. Mutual Exclusion: If process Pi is running inside its critical section, no other process can enter its critical section at the same time.
+2. Progress: If no process is currently in its critical section, deciding which process enters next cannot be postponed forever.
+3. Bounded Waiting: There must be a fixed limit on how many times other processes can enter their critical sections after a process has requested access.
+
+2. COUNTING SEMAPHORES VS MUTEXES
+• Mutex: A binary lock (0 or 1) with strict ownership by the thread that locks it.
+• Semaphore: An integer counter initialized to the number of available resources.
+  • wait() / P(): Decreases the counter by 1 and blocks the process if the count becomes negative.
+  • signal() / V(): Increases the counter by 1 and unblocks a waiting process.
+
+📌 KEY TAKEAWAY
+Avoid deadlocks by making sure these four conditions do not happen at the same time:
+1. Mutual Exclusion
+2. Hold and Wait
+3. No Preemption
+4. Circular Wait`,
     category: 'Computer Science',
     tags: ['OS', 'Concurrency', 'Semaphores', 'Threads'],
     priority: 'high',
@@ -26,7 +49,23 @@ export const INITIAL_NOTES: Note[] = [
     id: 'note_2',
     userId: 'user_default',
     title: 'Graph Algorithms: Dijkstra vs Bellman-Ford',
-    content: `# Graph Algorithms: Shortest Paths\n\n## Dijkstra's Algorithm\n- **Type**: Greedy algorithm using Min-Heap / Priority Queue.\n- **Constraint**: Cannot handle negative edge weights.\n- **Time Complexity**: O((V + E) log V) with adjacency list and binary heap.\n- **Use Case**: Network routing (OSPF), GPS navigation.\n\n## Bellman-Ford Algorithm\n- **Type**: Dynamic programming approach relaxing all edges V-1 times.\n- **Key Feature**: Can detect negative weight cycles.\n- **Time Complexity**: O(V * E).\n\n## A* Search Heuristic\nCombines Dijkstra's actual cost g(n) with heuristic estimate h(n): f(n) = g(n) + h(n). Admissible heuristics never overestimate cost.`,
+    content: `GRAPH ALGORITHMS: SHORTEST PATHS
+
+1. DIJKSTRA'S ALGORITHM
+• Type: Greedy algorithm using a Min-Heap / Priority Queue.
+• Constraint: Cannot handle negative edge weights.
+• Time Complexity: O((V + E) log V) using an adjacency list and binary heap.
+• Use Case: Network routing (OSPF) and GPS navigation.
+
+2. BELLMAN-FORD ALGORITHM
+• Type: Dynamic programming approach that relaxes all edges (V - 1) times.
+• Key Feature: Can detect negative weight cycles in a graph.
+• Time Complexity: O(V × E).
+
+3. A* SEARCH HEURISTIC
+• Combines Dijkstra's actual path cost g(n) with a heuristic estimate h(n):
+  f(n) = g(n) + h(n)
+• Note: An admissible heuristic never overestimates the true remaining cost.`,
     category: 'Computer Science',
     tags: ['Algorithms', 'Graphs', 'Dijkstra', 'Complexity'],
     priority: 'high',
@@ -37,7 +76,21 @@ export const INITIAL_NOTES: Note[] = [
     id: 'note_3',
     userId: 'user_default',
     title: 'Cellular Respiration & Krebs Cycle Breakdown',
-    content: `# Cellular Respiration & ATP Yield\n\n## Phase 1: Glycolysis (Cytoplasm)\n- Glucose (6C) is cleaved into 2 Pyruvate (3C molecules).\n- Net Yield: 2 ATP (substrate-level phosphorylation) + 2 NADH.\n- Anaerobic process; doesn't require O2.\n\n## Phase 2: Pyruvate Oxidation & Citric Acid (Krebs) Cycle (Mitochondrial Matrix)\n- Acetyl-CoA combines with Oxaloacetate (4C) to form Citrate (6C).\n- 2 turns of the cycle yield: 2 ATP/GTP, 6 NADH, 2 FADH2, and 4 CO2 released.\n\n## Phase 3: Oxidative Phosphorylation & ETC (Inner Mitochondrial Membrane)\n- Electrons donated by NADH and FADH2 power proton pumps creating electrochemical gradient.\n- ATP Synthase uses chemiosmosis to produce approx 26-28 ATP.\n- Total theoretical yield: ~30-32 ATP per glucose molecule.`,
+    content: `CELLULAR RESPIRATION & ATP YIELD
+
+PHASE 1: GLYCOLYSIS (CYTOPLASM)
+• Glucose (6C) is split into 2 Pyruvate molecules (3C each).
+• Net Yield: 2 ATP (via substrate-level phosphorylation) + 2 NADH.
+• Condition: Anaerobic process (does not require O2).
+
+PHASE 2: PYRUVATE OXIDATION & CITRIC ACID (KREBS) CYCLE (MITOCHONDRIAL MATRIX)
+• Acetyl-CoA combines with Oxaloacetate (4C) to form Citrate (6C).
+• Two turns of the cycle yield: 2 ATP/GTP, 6 NADH, 2 FADH2, and 4 CO2 released.
+
+PHASE 3: OXIDATIVE PHOSPHORYLATION & ETC (INNER MITOCHONDRIAL MEMBRANE)
+• Electrons donated by NADH and FADH2 power proton pumps, creating an electrochemical gradient.
+• ATP Synthase uses chemiosmosis to produce approximately 26–28 ATP.
+• Total Theoretical Yield: ~30–32 ATP per glucose molecule.`,
     category: 'Biology',
     tags: ['Metabolism', 'Biochemistry', 'Mitochondria', 'ATP'],
     priority: 'medium',
@@ -48,7 +101,30 @@ export const INITIAL_NOTES: Note[] = [
     id: 'note_4',
     userId: 'user_default',
     title: 'Linear Algebra: Eigenvalues and SVD Matrix Decomposition',
-    content: `# Linear Algebra: Spectral Theory & SVD\n\n## 1. Eigenvalues and Eigenvectors\nFor an n x n square matrix A, a non-zero vector v satisfies:\n$$A v = \\lambda v$$\nCharacteristic equation: $\\det(A - \\lambda I) = 0$.\n\n## 2. Diagonalization\nIf A has n linearly independent eigenvectors, $A = P D P^{-1}$, where D is diagonal containing eigenvalues.\n\n## 3. Singular Value Decomposition (SVD)\nWorks on ANY m x n matrix M:\n$$M = U \\Sigma V^T$$\n- U: $m \\times m$ orthogonal matrix (left singular vectors)\n- $\\Sigma$: $m \\times n$ diagonal matrix with non-negative singular values $\\sigma_i$\n- $V$: $n \\times n$ orthogonal matrix (right singular vectors)\n\nApplications: Principal Component Analysis (PCA), image compression, recommender systems.`,
+    content: `LINEAR ALGEBRA: SPECTRAL THEORY & SVD
+
+1. EIGENVALUES AND EIGENVECTORS
+For an n × n square matrix A, a non-zero vector v satisfies:
+   A · v = λ · v
+Characteristic equation:
+   det(A - λI) = 0
+
+2. DIAGONALIZATION
+If matrix A has n linearly independent eigenvectors:
+   A = P · D · P⁻¹
+where D is a diagonal matrix containing the eigenvalues.
+
+3. SINGULAR VALUE DECOMPOSITION (SVD)
+Works on ANY m × n matrix M:
+   M = U · Σ · Vᵀ
+• U: m × m orthogonal matrix (left singular vectors)
+• Σ: m × n diagonal matrix with non-negative singular values (σᵢ)
+• V: n × n orthogonal matrix (right singular vectors)
+
+APPLICATIONS
+• Principal Component Analysis (PCA)
+• Image compression
+• Recommender systems`,
     category: 'Mathematics',
     tags: ['Math', 'Linear Algebra', 'SVD', 'Eigenvectors', 'ML'],
     priority: 'medium',
@@ -309,10 +385,32 @@ function safeParseArray<T>(raw: string | null, fallback: T[]): T[] {
   if (!raw) return fallback;
   try {
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : fallback;
+    return Array.isArray(parsed) ? parsed.filter((item) => item && typeof item === 'object') : fallback;
   } catch {
     return fallback;
   }
+}
+
+function containsRawMarkdownOrLatex(text: string): boolean {
+  if (!text) return false;
+  return /^#{1,6}\s+/m.test(text) || /\*\*[^*\n]+\*\*/.test(text) || /\$\$[\s\S]+?\$\$/.test(text) || /\$[^$\n]*\\[^$\n]*\$/.test(text);
+}
+
+function normalizeNotesToSimpleFormat(notes: Note[]): { notes: Note[]; changed: boolean } {
+  let changed = false;
+  const seedByTitle = new Map(INITIAL_NOTES.map((n) => [n.title.toLowerCase(), n.content]));
+
+  const normalized = notes.map((note) => {
+    if (!containsRawMarkdownOrLatex(note.content)) return note;
+    changed = true;
+    const cleanSeedContent = seedByTitle.get(note.title.toLowerCase());
+    return {
+      ...note,
+      content: cleanSeedContent || formatToNormalNotes(note.content),
+    };
+  });
+
+  return { notes: normalized, changed };
 }
 
 export const Storage = {
@@ -320,7 +418,12 @@ export const Storage = {
     if (typeof window === 'undefined') return DEFAULT_USER;
     try {
       const stored = localStorage.getItem(KEYS.USER);
-      return stored ? JSON.parse(stored) : DEFAULT_USER;
+      if (!stored) return DEFAULT_USER;
+      const parsed = JSON.parse(stored);
+      if (parsed && typeof parsed === 'object' && typeof parsed.name === 'string' && parsed.name.trim()) {
+        return parsed as User;
+      }
+      return DEFAULT_USER;
     } catch {
       return DEFAULT_USER;
     }
@@ -336,7 +439,12 @@ export const Storage = {
       safeSetItem(KEYS.NOTES, JSON.stringify(INITIAL_NOTES));
       return INITIAL_NOTES;
     }
-    return safeParseArray(stored, INITIAL_NOTES);
+    const parsed = safeParseArray(stored, INITIAL_NOTES);
+    const { notes, changed } = normalizeNotesToSimpleFormat(parsed);
+    if (changed) {
+      safeSetItem(KEYS.NOTES, JSON.stringify(notes));
+    }
+    return notes;
   },
   setNotes: (notes: Note[]) => {
     safeSetItem(KEYS.NOTES, JSON.stringify(notes));
@@ -362,7 +470,20 @@ export const Storage = {
       safeSetItem(KEYS.MATERIALS, JSON.stringify(INITIAL_MATERIALS));
       return INITIAL_MATERIALS;
     }
-    return safeParseArray(stored, INITIAL_MATERIALS);
+    const parsed = safeParseArray(stored, INITIAL_MATERIALS);
+    let changed = false;
+    const upgraded = parsed.map((mat) => {
+      if (!isGenericOrNoisyTagList(mat.tags)) return mat;
+      changed = true;
+      return {
+        ...mat,
+        tags: extractRelevantMaterialTags(mat.name || mat.originalName || '', mat.fullText || mat.textSnippet || ''),
+      };
+    });
+    if (changed) {
+      Storage.setMaterials(upgraded);
+    }
+    return upgraded;
   },
   setMaterials: (materials: StudyMaterial[]) => {
     if (typeof window === 'undefined') return;
@@ -421,5 +542,15 @@ export const Storage = {
     safeSetItem(KEYS.MATERIALS, JSON.stringify(INITIAL_MATERIALS));
     safeSetItem(KEYS.QUIZZES, JSON.stringify(INITIAL_QUIZZES));
     safeSetItem(KEYS.FLASHCARDS, JSON.stringify(INITIAL_FLASHCARD_DECKS));
+  },
+
+  // Clear cached workspace items on explicit sign-out so previous account data does not bleed across accounts
+  clearWorkspaceData: () => {
+    if (typeof window === 'undefined') return;
+    localStorage.removeItem(KEYS.NOTES);
+    localStorage.removeItem(KEYS.TASKS);
+    localStorage.removeItem(KEYS.MATERIALS);
+    localStorage.removeItem(KEYS.QUIZZES);
+    localStorage.removeItem(KEYS.FLASHCARDS);
   }
 };

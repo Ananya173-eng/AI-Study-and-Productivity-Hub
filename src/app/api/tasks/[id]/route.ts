@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { dbService } from '@/lib/db-service';
+import { badRequest, parseJsonBody, validateTaskInput } from '@/lib/api-validation';
 
 export const runtime = 'nodejs';
 
@@ -13,8 +14,20 @@ export async function PUT(
     const userId = session?.userId || 'user_default';
     const { id } = await params;
 
-    const body = await req.json();
+    const parsed = await parseJsonBody(req);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.data;
+
+    const validationError = validateTaskInput(body, true);
+    if (validationError) return badRequest(validationError);
+
+    const existing = (await dbService.getTasks(userId)).find((t) => t.id === id);
+    if (!existing) {
+      return NextResponse.json({ error: 'Task not found' }, { status: 404 });
+    }
+
     const task = await dbService.saveTask(userId, {
+      ...existing,
       ...body,
       id,
       userId,

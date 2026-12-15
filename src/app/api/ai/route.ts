@@ -4,6 +4,7 @@ import { getAuthenticatedUser } from '@/lib/auth';
 import { vectorStore, VectorSearchResult } from '@/lib/rag/vector-store';
 import { QuizQuestion, Flashcard, PlannedTask, ChatSource } from '@/types';
 import { formatToNormalNotes } from '@/lib/normal-format';
+import { badRequest, parseJsonBody, validateAiRequest } from '@/lib/api-validation';
 
 export const runtime = 'nodejs';
 
@@ -12,7 +13,13 @@ export async function POST(req: NextRequest) {
     const session = getAuthenticatedUser(req);
     const userId = session?.userId || 'user_default';
 
-    const body = await req.json();
+    const parsed = await parseJsonBody(req);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.data;
+
+    const validationError = validateAiRequest(body);
+    if (validationError) return badRequest(validationError);
+
     const { action, payload, apiKey } = body;
 
     // Optional user-provided Groq API key from Settings (must look like a Groq key), fallback to server GROQ_API_KEY

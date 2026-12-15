@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { dbService } from '@/lib/db-service';
+import { badRequest, parseJsonBody, validateFlashcardDeckInput } from '@/lib/api-validation';
 import { FlashcardDeck } from '@/types';
 
 export const runtime = 'nodejs';
@@ -25,12 +26,18 @@ export async function POST(req: NextRequest) {
     const session = getAuthenticatedUser(req);
     const userId = session?.userId || 'user_default';
 
-    const body = await req.json();
+    const parsed = await parseJsonBody(req);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.data;
+
+    const validationError = validateFlashcardDeckInput(body);
+    if (validationError) return badRequest(validationError);
+
     const deckId = body.id || `deck_${Date.now()}`;
 
     const deckToSave: FlashcardDeck = {
       id: deckId,
-      title: body.title || 'Untitled Flashcard Deck',
+      title: body.title.trim(),
       sourceType: body.sourceType || 'custom',
       sourceTitle: body.sourceTitle || '',
       cards: body.cards || [],

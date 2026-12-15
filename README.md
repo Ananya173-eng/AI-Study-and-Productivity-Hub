@@ -33,7 +33,7 @@ A responsive, high-performance web application designed for students and self-le
 ---
 
 ### 3. Study Notes Management
-- **Create, Edit, Delete, Categorize**: Rich note authoring with Markdown support.
+- **Create, Edit, Delete, Categorize**: Clean **Simple / Normal Format** note authoring with Quick Tools (`• Bullet`, `1. Numbered`, `📌 Highlight`, `Divider`).
 - **Search and Filter Toolbar**:
   - Real-time keyword search across note titles, tags, and content.
   - Dedicated **Filter** button revealing Category, Priority, and Tag filters.
@@ -94,38 +94,50 @@ A responsive, high-performance web application designed for students and self-le
 
 ## 🛠️ Tech Stack
 
-- **Framework**: Next.js 15 (App Router, Server Actions)
-- **Language**: TypeScript 5
-- **Styling**: Tailwind CSS with VS Code Dark Theme palette
-- **Icons**: Lucide React
-- **Persistence**: Browser LocalStorage with SSR safety + Next.js API Routes (`/api/ai`)
-- **Execution Port**: `3001` (configured to prevent port collisions)
+- **Frontend**: Next.js 15 (App Router, React 19), TypeScript 5, Tailwind CSS, Lucide Icons
+- **Backend API**: Standalone Express 5 (`backend/`, port `5000`) + Next.js API Routes (`src/app/api/`, port `3000`)
+- **Database & ORM**: PostgreSQL + Prisma ORM (with SQLite `backend/prisma/dev.db` and `.local-data/resilient-store.json` resilient local fallback)
+- **AI & RAG Engine**: Groq SDK (`openai/gpt-oss-120b` with multi-model failover) + Modular Local AI Fallback + Chunked RAG Vector Store
+- **File Storage**: S3-Compatible Storage (`@aws-sdk/client-s3` + presigned URLs for AWS S3 / Cloudflare R2 / MinIO / Supabase S3) with local fallback (`public/uploads`)
+- **Authentication**: JWT (`jsonwebtoken`) + `bcryptjs` password hashing + HTTP-only cookies & Bearer auth
 
 ---
 
-## 📦 Setup & Running Locally
+## 📦 Setup, Running Locally & Deployment
 
-1. **Clone or navigate to the project directory**:
-   \`\`\`bash
-   cd "c:/Users/HP/OneDrive/Desktop/Study APP"
-   \`\`\`
+1. **Navigate to the project directory**:
+   ```bash
+   cd "Study APP"
+   ```
 
-2. **Install dependencies** (already installed):
-   \`\`\`bash
+2. **Install dependencies (Frontend + Backend)**:
+   ```bash
    npm install
-   \`\`\`
+   npm run backend:install
+   ```
 
-3. **Start Development Server**:
-   \`\`\`bash
+3. **Configure Environment Variables**:
+   - Copy `.env.example` to `.env` (for PostgreSQL/S3/Groq/JWT) and `backend/.env.example` to `backend/.env`.
+   - Generate Prisma clients:
+     ```bash
+     npm run prisma:generate
+     npm --prefix backend run db:generate
+     ```
+
+4. **Start Development Servers (Next.js Frontend `:3000` + Express Backend `:5000`)**:
+   ```bash
    npm run dev
-   \`\`\`
-   The app will run at [http://localhost:3001](http://localhost:3001).
+   ```
+   - Frontend UI: [http://localhost:3000](http://localhost:3000)
+   - Express Backend API: [http://localhost:5000](http://localhost:5000)
 
-4. **Production Build & Run**:
-   \`\`\`bash
+5. **Production Build & Deploy**:
+   ```bash
+   npm run backend:build
    npm run build
    npm run start
-   \`\`\`
+   ```
+   - Deploy Next.js frontend to **Vercel / Railway / Docker** and Express backend (`backend/dist/server.js`) to **Render / Railway / Fly.io** with PostgreSQL (`DATABASE_URL`), `JWT_SECRET`, `GROQ_API_KEY`, `NEXT_PUBLIC_API_URL`, and optional `S3_*` variables configured.
 
 ---
 

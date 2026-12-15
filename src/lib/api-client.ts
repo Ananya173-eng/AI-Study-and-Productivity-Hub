@@ -10,6 +10,7 @@ import {
   Priority,
   TaskStatus,
 } from '@/types';
+import { extractRelevantMaterialTags, isGenericOrNoisyTagList } from './material-tags';
 
 const TOKEN_KEY = 'ai_study_hub_jwt_token';
 const AUTH_USER_KEY = 'ai_study_hub_auth_user';
@@ -261,13 +262,20 @@ function mapBackendMaterial(raw: any, fallback?: Partial<StudyMaterial>): StudyM
       Math.max(1, (fullText.match(/\[Page\s+\d+/gi) || []).length || 1),
     pages: fallback?.pages,
     tags:
-      Array.isArray(raw.tags) && raw.tags.length > 0
+      Array.isArray(raw.tags) && !isGenericOrNoisyTagList(raw.tags)
         ? raw.tags
-        : Array.isArray(fallback?.tags) && fallback.tags.length > 0
+        : Array.isArray(fallback?.tags) && !isGenericOrNoisyTagList(fallback.tags)
           ? fallback.tags
-          : ['Study Material'],
+          : extractRelevantMaterialTags(name, fullText),
     isAnalyzed: Boolean(fullText),
-    fileUrl: raw.fileUrl || fallback?.fileUrl,
+    fileUrl: (() => {
+      const url = raw.fileUrl || fallback?.fileUrl;
+      if (!url) return undefined;
+      if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('/')) {
+        return url;
+      }
+      return `${API_BASE_URL}/uploads/${encodeURIComponent(url)}`;
+    })(),
     contentHash: fallback?.contentHash,
     isVisualOnly: fallback?.isVisualOnly,
     needsVisionOcr: fallback?.needsVisionOcr,

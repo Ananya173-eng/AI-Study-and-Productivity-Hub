@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Note, Priority, ViewType } from '@/types';
 import { DeleteModal } from '@/components/Common/DeleteModal';
+import { formatToNormalNotes } from '@/lib/normal-format';
 import {
   Search,
   Filter,
@@ -46,7 +47,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
   // Editor Modal State
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [editingNote, setEditingNote] = useState<Note | null>(null);
-  const [editorFormat, setEditorFormat] = useState<'normal' | 'markdown'>('normal');
   const [editTitle, setEditTitle] = useState('');
   const [editCategory, setEditCategory] = useState('Computer Science');
   const [editPriority, setEditPriority] = useState<Priority>('medium');
@@ -110,7 +110,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setEditCategory(note.category);
     setEditPriority(note.priority);
     setEditTags(note.tags.join(', '));
-    setEditContent(note.content);
+    setEditContent(formatToNormalNotes(note.content));
     setIsEditorOpen(true);
   };
 
@@ -127,6 +127,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
       .map((t) => t.trim())
       .filter((t) => t.length > 0);
 
+    const finalContent = formatToNormalNotes(editContent);
+
     const now = new Date().toISOString();
     const updatedNote: Note = {
       id: editingNote ? editingNote.id : `note_${Date.now()}`,
@@ -135,7 +137,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       category: editCategory.trim() || 'General',
       priority: editPriority,
       tags: tagsArray.length > 0 ? tagsArray : ['Study'],
-      content: editContent,
+      content: finalContent,
       createdAt: editingNote ? editingNote.createdAt : now,
       updatedAt: now,
     };
@@ -346,7 +348,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
                 {/* Preview */}
                 <p className="text-xs text-gray-400 mt-2 line-clamp-3 leading-relaxed">
-                  {note.content.replace(/[#*`$]/g, '')}
+                  {formatToNormalNotes(note.content)}
                 </p>
 
                 {/* Tags */}
@@ -521,80 +523,50 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   <label className="block text-xs font-semibold text-gray-300">
                     Note Content
                   </label>
-                  {/* Format Selector */}
-                  <div className="flex items-center gap-1 bg-[#121214] p-1 rounded-lg border border-gray-800">
-                    <button
-                      type="button"
-                      onClick={() => setEditorFormat('normal')}
-                      className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all ${
-                        editorFormat === 'normal'
-                          ? 'bg-gradient-to-r from-indigo-500 to-purple-600 text-white shadow-sm'
-                          : 'text-gray-400 hover:text-white'
-                      }`}
-                    >
-                      📝 Normal Format (Default)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditorFormat('markdown')}
-                      className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all ${
-                        editorFormat === 'markdown'
-                          ? 'bg-gradient-to-r from-indigo-500 to-purple-600 text-white shadow-sm'
-                          : 'text-gray-400 hover:text-white'
-                      }`}
-                    >
-                      ⚡ Markdown Format
-                    </button>
-                  </div>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg bg-gradient-to-r from-indigo-500/20 to-purple-600/20 text-indigo-200 border border-indigo-500/30 w-fit">
+                    📝 Normal Format (Default)
+                  </span>
                 </div>
 
-                {/* Quick Toolbar for Normal Format */}
-                {editorFormat === 'normal' ? (
-                  <div className="flex flex-wrap items-center gap-1.5 p-2 mb-2 bg-[#121214] border border-gray-800 rounded-lg text-xs">
-                    <span className="text-[11px] font-medium text-gray-400 mr-1">Quick Tools:</span>
-                    <button
-                      type="button"
-                      onClick={() => insertTextSnippet('• ')}
-                      className="px-2 py-1 rounded bg-[#202024] hover:bg-[#2a2a30] text-gray-200 border border-gray-700 transition-colors"
-                    >
-                      • Bullet
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => insertTextSnippet('1. ')}
-                      className="px-2 py-1 rounded bg-[#202024] hover:bg-[#2a2a30] text-gray-200 border border-gray-700 transition-colors"
-                    >
-                      1. Numbered
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => insertTextSnippet('📌 Key Takeaway: ')}
-                      className="px-2 py-1 rounded bg-[#202024] hover:bg-[#2a2a30] text-amber-300 border border-amber-500/30 transition-colors"
-                    >
-                      📌 Highlight
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => insertTextSnippet('---')}
-                      className="px-2 py-1 rounded bg-[#202024] hover:bg-[#2a2a30] text-gray-300 border border-gray-700 transition-colors"
-                    >
-                      Divider
-                    </button>
-                  </div>
-                ) : null}
+                {/* Quick Toolbar for Simple Normal Format */}
+                <div className="flex flex-wrap items-center gap-1.5 p-2 mb-2 bg-[#121214] border border-gray-800 rounded-lg text-xs">
+                  <span className="text-[11px] font-medium text-gray-400 mr-1">Quick Tools:</span>
+                  <button
+                    type="button"
+                    onClick={() => insertTextSnippet('• ')}
+                    className="px-2 py-1 rounded bg-[#202024] hover:bg-[#2a2a30] text-gray-200 border border-gray-700 transition-colors"
+                  >
+                    • Bullet
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertTextSnippet('1. ')}
+                    className="px-2 py-1 rounded bg-[#202024] hover:bg-[#2a2a30] text-gray-200 border border-gray-700 transition-colors"
+                  >
+                    1. Numbered
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertTextSnippet('📌 Key Takeaway: ')}
+                    className="px-2 py-1 rounded bg-[#202024] hover:bg-[#2a2a30] text-amber-300 border border-amber-500/30 transition-colors"
+                  >
+                    📌 Highlight
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertTextSnippet('────────────────────')}
+                    className="px-2 py-1 rounded bg-[#202024] hover:bg-[#2a2a30] text-gray-300 border border-gray-700 transition-colors"
+                  >
+                    Divider
+                  </button>
+                </div>
 
                 <textarea
                   rows={12}
                   value={editContent}
                   onChange={(e) => setEditContent(e.target.value)}
-                  placeholder={
-                    editorFormat === 'normal'
-                      ? 'Write your study notes here in standard plain text. Type natural paragraphs, summaries, key facts, or use the quick tools above. No markdown required!'
-                      : 'Type your notes using Markdown syntax (# for headings, ** for bold, ``` for code blocks, $$ for LaTeX).'
-                  }
-                  className={`w-full px-3.5 py-3 bg-[#202024] border border-gray-700 rounded-lg text-sm text-white focus:outline-none focus:border-indigo-500 leading-relaxed custom-scrollbar ${
-                    editorFormat === 'normal' ? 'font-sans' : 'font-mono text-xs'
-                  }`}
+                  placeholder="Write your study notes here in simple, plain text (just like extracted PDFs). Use Quick Tools above for bullets, numbered points, highlights, or dividers."
+                  className="w-full px-3.5 py-3 bg-[#202024] border border-gray-700 rounded-lg text-sm text-white font-sans focus:outline-none focus:border-indigo-500 leading-relaxed custom-scrollbar"
                 />
               </div>
 

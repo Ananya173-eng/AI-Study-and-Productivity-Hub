@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/auth';
 import { dbService } from '@/lib/db-service';
+import { badRequest, parseJsonBody, validateNoteInput } from '@/lib/api-validation';
 import { Note } from '@/types';
 
 export const runtime = 'nodejs';
@@ -28,15 +29,21 @@ export async function POST(req: NextRequest) {
     const session = getAuthenticatedUser(req);
     const userId = session?.userId || 'user_default';
 
-    const body = await req.json();
+    const parsed = await parseJsonBody(req);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.data;
+
+    const validationError = validateNoteInput(body, false);
+    if (validationError) return badRequest(validationError);
+
     const noteId = body.id || `note_${Date.now()}`;
 
     const noteToSave: Note = {
       id: noteId,
       userId,
-      title: body.title || 'Untitled Note',
+      title: body.title.trim(),
       content: body.content || '',
-      category: body.category || 'General',
+      category: body.category?.trim() || 'General',
       tags: Array.isArray(body.tags) ? body.tags : [],
       priority: body.priority || 'medium',
       createdAt: body.createdAt || new Date().toISOString(),

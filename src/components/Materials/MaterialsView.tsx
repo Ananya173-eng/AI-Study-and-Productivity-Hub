@@ -10,6 +10,7 @@ import {
   parsePagesFromFullText,
 } from '@/lib/client-pdf-ocr';
 import { enhanceExtractedDiagrams } from '@/lib/diagram-formatter';
+import { extractRelevantMaterialTags } from '@/lib/material-tags';
 import {
   Upload,
   FileSpreadsheet,
@@ -354,9 +355,7 @@ export const MaterialsView: React.FC<MaterialsViewProps> = ({
       }
 
       const formattedSize = formatBytes(file.size);
-      const nameParts = file.name.replace(/\.pdf$/i, '').split(/[-_ ]+/);
-      const generatedTags = nameParts.filter((p) => p.length > 2).slice(0, 3);
-      if (generatedTags.length === 0) generatedTags.push('Study Material');
+      const generatedTags = extractRelevantMaterialTags(file.name, extractedText);
 
       const nameDuplicate =
         targetMaterialToReplace ||

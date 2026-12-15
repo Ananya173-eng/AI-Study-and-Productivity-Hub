@@ -13,6 +13,7 @@ import {
   ToastAlert,
 } from '@/types';
 import { Storage, DEFAULT_USER } from '@/lib/storage';
+import { isGenericOrNoisyTagList } from '@/lib/material-tags';
 import { apiClient, authStorage } from '@/lib/api-client';
 import { VSCodeExplorer } from '@/components/Sidebar/VSCodeExplorer';
 import { DashboardView } from '@/components/Dashboard/DashboardView';
@@ -123,28 +124,92 @@ export default function Home() {
         ]);
 
       if (notesRes.status === 'fulfilled') {
-        setNotes(notesRes.value);
-        Storage.setNotes(notesRes.value);
+        const backendNotes = notesRes.value;
+        const demoNoteIds = new Set(['note_1', 'note_2', 'note_3', 'note_4']);
+        const localUnsyncedNotes = Storage.getNotes().filter(
+          (n) =>
+            n.id.startsWith('note_') &&
+            !demoNoteIds.has(n.id) &&
+            !backendNotes.some((b) => b.title.toLowerCase() === n.title.toLowerCase())
+        );
+        const mergedNotes = [...localUnsyncedNotes, ...backendNotes];
+        setNotes(mergedNotes);
+        Storage.setNotes(mergedNotes);
+        if (localUnsyncedNotes.length > 0) {
+          Promise.allSettled(localUnsyncedNotes.map((n) => apiClient.saveNote(n))).catch(() => {});
+        }
       }
 
       if (tasksRes.status === 'fulfilled') {
-        setTasks(tasksRes.value);
-        Storage.setTasks(tasksRes.value);
+        const backendTasks = tasksRes.value;
+        const demoTaskIds = new Set(['task_1', 'task_2', 'task_3', 'task_4', 'task_5']);
+        const localUnsyncedTasks = Storage.getTasks().filter(
+          (t) =>
+            t.id.startsWith('task_') &&
+            !demoTaskIds.has(t.id) &&
+            !backendTasks.some((b) => b.title.toLowerCase() === t.title.toLowerCase())
+        );
+        const mergedTasks = [...localUnsyncedTasks, ...backendTasks];
+        setTasks(mergedTasks);
+        Storage.setTasks(mergedTasks);
+        if (localUnsyncedTasks.length > 0) {
+          Promise.allSettled(localUnsyncedTasks.map((t) => apiClient.saveTask(t))).catch(() => {});
+        }
       }
 
       if (materialsRes.status === 'fulfilled') {
-        setMaterials(materialsRes.value);
-        Storage.setMaterials(materialsRes.value);
+        const cachedLocal = Storage.getMaterials();
+        const cachedTagsByKey = new Map<string, string[]>();
+        for (const cm of cachedLocal) {
+          if (!isGenericOrNoisyTagList(cm.tags)) {
+            cachedTagsByKey.set(cm.id, cm.tags);
+            cachedTagsByKey.set(cm.name.toLowerCase(), cm.tags);
+          }
+        }
+        const backendMaterials = materialsRes.value.map((bm) => {
+          const customTags = cachedTagsByKey.get(bm.id) || cachedTagsByKey.get(bm.name.toLowerCase());
+          return customTags && customTags.length > 0 ? { ...bm, tags: customTags } : bm;
+        });
+        const demoMaterialIds = new Set(['mat_1', 'mat_2']);
+        const localUnsyncedMaterials = cachedLocal.filter(
+          (m) =>
+            m.id.startsWith('mat_') &&
+            !demoMaterialIds.has(m.id) &&
+            !backendMaterials.some(
+              (b) =>
+                b.name.toLowerCase() === m.name.toLowerCase() ||
+                b.originalName.toLowerCase() === m.originalName.toLowerCase()
+            )
+        );
+        const mergedMaterials = [...localUnsyncedMaterials, ...backendMaterials];
+        setMaterials(mergedMaterials);
+        Storage.setMaterials(mergedMaterials);
       }
 
       if (quizzesRes.status === 'fulfilled') {
-        setQuizzes(quizzesRes.value);
-        Storage.setQuizzes(quizzesRes.value);
+        const backendQuizzes = quizzesRes.value;
+        const localUnsyncedQuizzes = Storage.getQuizzes().filter(
+          (q) =>
+            q.id.startsWith('quiz_') &&
+            q.id !== 'quiz_1' &&
+            !backendQuizzes.some((b) => b.title.toLowerCase() === q.title.toLowerCase())
+        );
+        const mergedQuizzes = [...localUnsyncedQuizzes, ...backendQuizzes];
+        setQuizzes(mergedQuizzes);
+        Storage.setQuizzes(mergedQuizzes);
       }
 
       if (decksRes.status === 'fulfilled') {
-        setFlashcards(decksRes.value);
-        Storage.setFlashcards(decksRes.value);
+        const backendDecks = decksRes.value;
+        const localUnsyncedDecks = Storage.getFlashcards().filter(
+          (d) =>
+            d.id.startsWith('deck_') &&
+            d.id !== 'deck_1' &&
+            !backendDecks.some((b) => b.title.toLowerCase() === d.title.toLowerCase())
+        );
+        const mergedDecks = [...localUnsyncedDecks, ...backendDecks];
+        setFlashcards(mergedDecks);
+        Storage.setFlashcards(mergedDecks);
       }
     } catch {
       // Fallback gracefully to local storage
@@ -170,6 +235,9 @@ export default function Home() {
     refreshUserData();
 
     if (typeof window !== 'undefined') {
+      if (window.innerWidth < 768) {
+        setIsSidebarOpen(false);
+      }
       if (window.location.search.includes('view=landing')) {
         setMode('landing');
       } else if (window.location.hash === '#app' || window.location.search.includes('view=app')) {
@@ -223,6 +291,7 @@ export default function Home() {
 
   const handleSignOut = async () => {
     await apiClient.logout();
+    Storage.clearWorkspaceData();
     const guestUser: User = {
       id: 'guest_student',
       name: 'Student User',
@@ -233,6 +302,11 @@ export default function Home() {
     };
     setUser(guestUser);
     Storage.setUser(guestUser);
+    setNotes([]);
+    setTasks([]);
+    setMaterials([]);
+    setQuizzes([]);
+    setFlashcards([]);
     setIsAuthOpen(false);
     router.push('/auth?signedOut=1');
   };
@@ -549,27 +623,47 @@ export default function Home() {
         <div className="absolute inset-0 bg-[linear-gradient(to_right,#1e293b15_1px,transparent_1px),linear-gradient(to_bottom,#1e293b15_1px,transparent_1px)] bg-[size:4rem_4rem] [mask-image:radial-gradient(ellipse_60%_50%_at_50%_0%,#000_70%,transparent_100%)]" />
       </div>
 
-      {/* 1. Left Modern Explorer Sidebar */}
+      {/* 1. Left Modern Explorer Sidebar (Responsive Drawer on Mobile, Docked on Desktop) */}
       {isSidebarOpen && (
-        <VSCodeExplorer
-          currentView={currentView}
-          onSelectView={setCurrentView}
-          notes={notes}
-          tasks={tasks}
-          materials={materials}
-          onSelectNote={(n) => {
-            handleSetAIContent(n.title, n.content);
-            setCurrentView('notes');
-          }}
-          onSelectMaterial={(m) => {
-            handleSetAIContent(m.name, m.fullText);
-            setCurrentView('materials');
-          }}
-          onNewNote={() => setCurrentView('notes')}
-          onNewTask={() => setCurrentView('tasks')}
-          onUploadPDF={() => setCurrentView('materials')}
-          onToggleSidebar={() => setIsSidebarOpen(false)}
-        />
+        <>
+          <div
+            onClick={() => setIsSidebarOpen(false)}
+            className="fixed inset-0 z-30 bg-black/60 backdrop-blur-xs md:hidden"
+            aria-hidden="true"
+          />
+          <div className="fixed inset-y-0 left-0 z-40 md:static md:z-10 flex h-full">
+            <VSCodeExplorer
+              currentView={currentView}
+              onSelectView={(view) => {
+                setCurrentView(view);
+                if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                  setIsSidebarOpen(false);
+                }
+              }}
+              notes={notes}
+              tasks={tasks}
+              materials={materials}
+              onSelectNote={(n) => {
+                handleSetAIContent(n.title, n.content);
+                setCurrentView('notes');
+                if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                  setIsSidebarOpen(false);
+                }
+              }}
+              onSelectMaterial={(m) => {
+                handleSetAIContent(m.name, m.fullText);
+                setCurrentView('materials');
+                if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                  setIsSidebarOpen(false);
+                }
+              }}
+              onNewNote={() => setCurrentView('notes')}
+              onNewTask={() => setCurrentView('tasks')}
+              onUploadPDF={() => setCurrentView('materials')}
+              onToggleSidebar={() => setIsSidebarOpen(false)}
+            />
+          </div>
+        </>
       )}
 
       {/* 2. Main Content Workspace */}
@@ -680,9 +774,9 @@ export default function Home() {
                 className="flex items-center gap-2 pl-2 pr-3 py-1 rounded-full bg-slate-900/80 hover:bg-slate-800 border border-slate-800 text-xs text-slate-200 transition-all shadow-sm"
               >
                 <div className="w-6 h-6 rounded-full bg-gradient-to-tr from-indigo-500 to-fuchsia-500 flex items-center justify-center text-[10px] font-bold text-white shadow-sm overflow-hidden">
-                  {user.name.charAt(0)}
+                  {(user?.name || 'Student').charAt(0)}
                 </div>
-                <span className="hidden sm:inline font-semibold">{user.name.split(' ')[0]}</span>
+                <span className="hidden sm:inline font-semibold">{(user?.name || 'Student').split(' ')[0]}</span>
               </button>
 
               {user.id !== 'guest_student' ? (

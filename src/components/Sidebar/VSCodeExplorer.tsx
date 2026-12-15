@@ -307,7 +307,7 @@ export const VSCodeExplorer: React.FC<VSCodeExplorerProps> = ({
                   className="w-full text-left px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-slate-800/60 text-slate-400 hover:text-slate-100 group truncate transition-colors text-xs"
                 >
                   <FileText className="w-3 h-3 text-cyan-400 shrink-0" />
-                  <span className="truncate">{note.title.replace(/\s+/g, '_').slice(0, 22)}.md</span>
+                  <span className="truncate">{note.title}</span>
                 </button>
               ))}
 
