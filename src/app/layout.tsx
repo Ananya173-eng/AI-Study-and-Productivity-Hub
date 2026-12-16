@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'AI Study Hub | Next-Gen Academic Intelligence',
+  title: 'AI Study and Productivity Hub | Next-Gen Academic Intelligence',
   description: 'Discover powerful AI assistants tailored for student success—from deep essay synthesis and active recall planning to fast code execution.',
 };
 

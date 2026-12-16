@@ -1,4 +1,4 @@
-# AI Study & Productivity Hub
+# AI Study and Productivity Hub
 
 A responsive, high-performance web application designed for students and self-learners to manage study notes, tasks, deadlines, and learning materials with modular AI assistance. Built with Next.js 15, TypeScript, Tailwind CSS, and Lucide Icons.
 
@@ -107,7 +107,7 @@ A responsive, high-performance web application designed for students and self-le
 
 1. **Navigate to the project directory**:
    ```bash
-   cd "Study APP"
+   cd "AI Study and Productivity Hub"
    ```
 
 2. **Install dependencies (Frontend + Backend)**:

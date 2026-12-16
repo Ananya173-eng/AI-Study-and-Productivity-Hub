@@ -1,4 +1,4 @@
-# AI Study & Productivity Hub — Complete Project Documentation
+# AI Study and Productivity Hub — Complete Project Documentation
 
 **Version:** 1.0.0  
 **Tech Stack:** Next.js 15 (React 19, TypeScript, Tailwind CSS) • Express 5 (Node.js) • Prisma ORM (PostgreSQL / SQLite) • Groq LLM API + RAG • AWS S3-Compatible Storage • JWT Authentication
@@ -7,7 +7,7 @@
 
 ## 1. Executive Summary
 
-**AI Study & Productivity Hub** is a full-stack, responsive academic productivity web application built for students and self-learners. It combines a clean, eye-care dark workspace with a VS Code–inspired Explorer sidebar, structured Study Notes (in simple student-friendly Normal Format), Kanban/List Task & Deadline tracking, PDF/TXT Learning Material management (up to 70 MB with OCR and S3-compatible storage), and a modular 5-tool AI Academic Suite powered by Groq LLMs, Retrieval-Augmented Generation (RAG), and a resilient built-in local AI fallback.
+**AI Study and Productivity Hub** is a full-stack, responsive academic productivity web application built for students and self-learners. It combines a clean, eye-care dark workspace with a VS Code–inspired Explorer sidebar, structured Study Notes (in simple student-friendly Normal Format), Kanban/List Task & Deadline tracking, PDF/TXT Learning Material management (up to 70 MB with OCR and S3-compatible storage), and a modular 5-tool AI Academic Suite powered by Groq LLMs, Retrieval-Augmented Generation (RAG), and a resilient built-in local AI fallback.
 
 ---
 
